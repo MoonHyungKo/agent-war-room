@@ -1,0 +1,13 @@
+# 개발용 검증 스크립트와 스크린샷은 배포에서 제외합니다 (용량 절감)
+tests/
+screenshots/
+
+# 파이썬 캐시
+__pycache__/
+*.pyc
+
+# OS/에디터
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
