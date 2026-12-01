@@ -573,14 +573,14 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:none}
 .modal-card.narrow{width:min(460px,100%)}
 .modal-card.wide{width:min(720px,100%)}
 .modal-card.doc{width:min(820px,100%)}
-.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 20px 12px}
+.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 20px 12px;flex:none}
 .modal-head h2{margin:0;font-size:18px;font-weight:720;letter-spacing:-.03em}
 .modal-sub{margin:3px 0 0;font-size:12.5px;color:var(--text-3)}
-.modal-body{padding:6px 20px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:16px;min-width:0}
-.modal-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;border-top:1px solid var(--border)}
+.modal-body{padding:6px 20px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0;flex:1 1 auto}
+.modal-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;border-top:1px solid var(--border);flex:none}
 .foot-right{display:flex;gap:8px;margin-left:auto}
 .foot-note{font-size:11.5px;color:var(--text-3)}
-.modal-tabs{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--border)}
+.modal-tabs{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--border);flex:none}
 .modal-tabs button{position:relative;display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 12px;font-size:13px;font-weight:600;color:var(--text-3)}
 .modal-tabs button:hover{color:var(--text)}
 .modal-tabs button.on{color:var(--text)}

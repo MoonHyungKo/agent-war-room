@@ -590,9 +590,11 @@ const userText = (entry) => {
     await page.waitForTimeout(400);
     const box = await page.evaluate(() => {
       const vw = window.innerWidth;
-      const rect = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width }; };
+      const rect = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width, top: b.top, bottom: b.bottom, height: b.height }; };
       const modal = document.querySelector('#settingsModal');
       const card = modal.querySelector('.modal-card');
+      const tabs = modal.querySelector('.modal-tabs');
+      const body = modal.querySelector('.modal-body');
       const close = modal.querySelector('.modal-head .icon-btn');
       const save = document.querySelector('#saveSettingsBtn');
       const tests = [...modal.querySelectorAll('.prov-row button[data-test]')];
@@ -600,6 +602,8 @@ const userText = (entry) => {
       return {
         vw,
         card: rect(card),
+        tabs: rect(tabs),
+        bodyTop: body.getBoundingClientRect().top,
         modalOpen: !modal.hidden,
         close: rect(close),
         save: rect(save),
@@ -620,6 +624,9 @@ const userText = (entry) => {
     ok(box.testRects.every((r) => r.right <= box.vw + 0.5 && r.left >= -0.5), `연결 테스트 버튼 모두 화면 안 (${box.testRects.map((r) => `${Math.round(r.left)}~${Math.round(r.right)}`).join(', ')})`);
     ok(!box.outside, '설정 모달 컨트롤 잘림 없음');
     ok(!box.docOver, '설정 모달 가로 넘침 없음');
+    // 탭 바가 세로로 밀려 본문과 겹치지 않는지(높이 40px 유지 · 본문은 탭 아래에서 시작)
+    ok(box.tabs.height >= 38, `설정 탭 바 높이 유지 (${Math.round(box.tabs.height)}px)`);
+    ok(box.bodyTop >= box.tabs.bottom - 0.5, `본문이 탭 아래에서 시작 (body ${Math.round(box.bodyTop)} / tab ${Math.round(box.tabs.bottom)})`);
     await page.click('#settingsModal .modal-head .icon-btn');
     await page.waitForTimeout(250);
 
