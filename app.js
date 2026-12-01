@@ -13,7 +13,7 @@ import { initUI } from './js/ui.js';
 import { runLive } from './js/engine.js';
 import { runDemo } from './js/demo.js';
 import { testKey } from './js/llm.js';
-import { STAGES, MODE_INFO, hasAnyKey, providerName, isLeadId } from './js/config.js';
+import { STAGES, MODE_INFO, hasAnyKey, providerName, leadOf } from './js/config.js';
 
 const state = load();
 if (!state.view) state.view = 'chat';
@@ -388,7 +388,8 @@ function quickSwitchModel(id, model) {
 function deleteAgent() {  const id = ui.els.agentModal.dataset.editing;
   const a = state.agents.find((x) => x.id === id);
   if (!a) return;
-  if (isLeadId(a.id)) { ui.toast(`${a.name}은(는) 대장이라 삭제할 수 없습니다`); return; }
+  const lead = leadOf(state.agents);
+  if (lead && a.id === lead.id) { ui.toast(`${a.name}은(는) 대장이라 삭제할 수 없습니다`); return; }
   if (!ui.confirmDelete(a.name)) return;
   state.agents = state.agents.filter((x) => x.id !== id);
   save(state);

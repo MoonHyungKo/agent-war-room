@@ -9,7 +9,7 @@ import { renderMarkdown, hexA } from './markdown.js';
 import {
   STAGES, TABS, SAMPLE_PROMPTS, PRESETS, MODELS, QUICK_CHIPS, MODE_INFO, priceOf,
   PROVIDERS, DEFAULT_SETTINGS, providerById, providerOfModel, hasKey, hasAnyKey, modelMeta,
-  isLeadId,
+  leadOf,
 } from './config.js';
 
 let h = {};
@@ -32,6 +32,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const time = (ts) => new Date(ts || Date.now()).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
 const nfmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n || 0));
 const usd = (v) => (v >= 0.01 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`);
+
+/** 지금 팀의 대장(LEAD) id — 옛 id 가 남아 있어도 배지는 한 명만 불습니다. */
+const leadIdOf = (list) => leadOf(list)?.id || null;
 
 export function initUI(handlers) {
   h = handlers;
@@ -429,7 +432,7 @@ export function renderAgents(state) {
     node.innerHTML = `
       <div class="avatar ${a._busy ? 'busy' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .34)};color:${a.color}">${a.emoji || '🤖'}</div>
       <div class="agent-met">
-        <div class="agent-name"><span>${esc(a.name)}</span>${isLeadId(a.id) ? '<span class="tag-captain">Lead</span>' : ''}</div>
+        <div class="agent-name"><span>${esc(a.name)}</span>${a.id === leadIdOf(state.agents) ? '<span class="tag-captain">Lead</span>' : ''}</div>
         <div class="agent-role">${a._busy ? '<span style="color:var(--warn)">작업 중…</span>' : esc(a.roleKo || a.role || '')}</div>
       </div>
       <button class="agent-edit" aria-label="${esc(a.name)} 수정">
@@ -556,9 +559,9 @@ function buildMessage(m) {
     // 이 메시지가 실제로 호출한 모델 (저장된 값 → 에이전트 배정 → 기본 모델)
     const model = m.model || (a.model || '');
     const provider = model ? providerById(providerOfModel(model)) : null;
-    node = el('div', `msg agent ${isLeadId(a.id) ? 'mgr' : ''} ${isFinal ? 'final' : ''}`);
+    node = el('div', `msg agent ${a.id === leadIdOf(agentsRef) ? 'mgr' : ''} ${isFinal ? 'final' : ''}`);
     node.innerHTML = `
-      <div class="msg-avatar ${isLeadId(a.id) ? 'captain' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .32)};color:${a.color}">${a.emoji || '🤖'}</div>
+      <div class="msg-avatar ${a.id === leadIdOf(agentsRef) ? 'captain' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .32)};color:${a.color}">${a.emoji || '🤖'}</div>
       <div class="msg-main">
         <div class="msg-head">
           <span class="msg-name">${esc(a.name)}</span>
@@ -839,7 +842,7 @@ export function renderAgentStatus(state) {
     return `<div class="agc ${a._busy ? 'working' : ''}">
       <div class="agc-top">
         <span class="agc-ava" style="background:${hexA(a.color, .16)};color:${a.color}">${a.emoji || '🤖'}</span>
-        <span><span class="agc-name">${esc(a.name)}${isLeadId(a.id) ? '<span class="tag-captain">Lead</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role)}</span></span>
+        <span><span class="agc-name">${esc(a.name)}${a.id === leadIdOf(state.agents) ? '<span class="tag-captain">Lead</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role)}</span></span>
         <span class="agc-state ${a._busy ? 'working' : ''}">${a._busy ? '작업 중' : '대기'}</span>
       </div>
       <div class="agc-model" title="모델을 바로 바꿀 수 있습니다">
@@ -1068,7 +1071,7 @@ export function openAgentModal(agent) {
   const initialModel = agent?.model || stateRef?.settings?.model || DEFAULT_SETTINGS.model;
   h.els.agentProvider.value = providerOfModel(initialModel);
   fillAgentModelSelect(h.els, h.els.agentProvider.value, initialModel);
-  h.els.deleteAgentBtn.hidden = !isEdit || isLeadId(agent?.id);
+  h.els.deleteAgentBtn.hidden = !isEdit || agent?.id === leadIdOf(agentsRef);
   h.els.agentModal.dataset.editing = agent?.id || '';
   openModal('agentModal');
   setTimeout(() => h.els.agentName.focus(), 60);
