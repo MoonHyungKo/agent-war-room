@@ -15,7 +15,7 @@
  *   8. 중지 → 중지 표시 · 다시 실행 버튼
  *   9. 3.0 데이터 → 8인 팀 자동 이관(키 보존)
  *  10. 설정에서 이름 변경 → 새로고침 후 유지 / 중복 이름 거부
- *  11. 모바일 레이아웃 가로 넘침 없음 · 콘솔 오류 0건
+ *  11. 모바일 레이아웃 가로 넘침 없음 · 설정 모달(390px) 잘림 없음(X·연결 테스트·저장) · 콘솔 오류 0건
  *  12. @ 자동완성
  *  13. 검수 → 수정 라운드(실연동)        14. 대화 기억(요약)       15. 텍스트 첨부
  *  16. 키 '이 탭에서만' 보관              17. 모델 목록 점검        18. 보안 프록시 적용
@@ -582,6 +582,47 @@ const userText = (entry) => {
       const over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       ok(!over, `${tab} 가로 넘침 없음`);
     }
+
+    // v5.0 회귀: 390px 에서 설정 모달이 오른쪽으로 잘리면 닫기 X · 연결 테스트 · 저장을 누를 수 없다.
+    await page.click('#menuBtn');
+    await page.waitForTimeout(200);
+    await page.click('#settingsBtn');
+    await page.waitForTimeout(400);
+    const box = await page.evaluate(() => {
+      const vw = window.innerWidth;
+      const rect = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width }; };
+      const modal = document.querySelector('#settingsModal');
+      const card = modal.querySelector('.modal-card');
+      const close = modal.querySelector('.modal-head .icon-btn');
+      const save = document.querySelector('#saveSettingsBtn');
+      const tests = [...modal.querySelectorAll('.prov-row button[data-test]')];
+      const outside = (r) => r.left < -0.5 || r.right > vw + 0.5 || r.width === 0;
+      return {
+        vw,
+        card: rect(card),
+        modalOpen: !modal.hidden,
+        close: rect(close),
+        save: rect(save),
+        testCount: tests.length,
+        testRects: tests.map(rect),
+        testLabels: tests.map((b) => b.textContent.trim()),
+        outside: outside(rect(close)) || outside(rect(save)) || tests.some((b) => outside(rect(b))),
+        cardOver: card.getBoundingClientRect().right > vw + 0.5,
+        docOver: document.documentElement.scrollWidth > vw + 1,
+      };
+    });
+    ok(box.modalOpen, '설정 모달 열림');
+    ok(box.vw === 390, `모바일 뷰포트 390px (${box.vw})`);
+    ok(!box.cardOver, `설정 모달 카드가 화면 안 (card ${Math.round(box.card.left)}~${Math.round(box.card.right)} / vw ${box.vw})`);
+    ok(box.close.right <= box.vw + 0.5 && box.close.left >= -0.5, `닫기 X 화면 안 (${Math.round(box.close.left)}~${Math.round(box.close.right)})`);
+    ok(box.save.right <= box.vw + 0.5 && box.save.left >= -0.5, `저장 버튼 화면 안 (${Math.round(box.save.left)}~${Math.round(box.save.right)})`);
+    ok(box.testCount >= 3, `연결 테스트 버튼 ${box.testCount}개`);
+    ok(box.testRects.every((r) => r.right <= box.vw + 0.5 && r.left >= -0.5), `연결 테스트 버튼 모두 화면 안 (${box.testRects.map((r) => `${Math.round(r.left)}~${Math.round(r.right)}`).join(', ')})`);
+    ok(!box.outside, '설정 모달 컨트롤 잘림 없음');
+    ok(!box.docOver, '설정 모달 가로 넘침 없음');
+    await page.click('#settingsModal .modal-head .icon-btn');
+    await page.waitForTimeout(250);
+
     ok(page._errors.length === 0, '콘솔 오류 0건');
     await page.context().close();
   }
