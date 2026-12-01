@@ -1,12 +1,16 @@
-# Agent War Room — 멀티에이전트 메신저 (MVP)
+# Agent War Room — 멀티에이전트 메신저 (v3.0)
 
 AI 에이전트 5명(대장 1 + 전문 4)을 한 채팅방에 모아, 대장이 일을 쪼개 지시하고
 팀원끼리 `@멘션`으로 피드백하며 **최종 결과물을 자동으로 만들어 작업실에 쌓는** 웹앱입니다.
 
+- **3개 프로바이더 BYOK**: OpenAI · Anthropic(Claude) · Google(Gemini) 키를 각각 넣고 연결 테스트
+- **에이전트별 모델 배정**: 한 팀 안에서 GPT · Claude · Gemini 를 섞어 쓸 수 있고,
+  에이전트마다 **실제 공식 모델 ID**(`gpt-6.2-sol`, `claude-sonnet-5-5`, `gemini-4-hydrogen` …)를
+  드롭다운으로 바로 바꿀 수 있습니다. 목록에 없는 신규 모델은 **직접 입력(커스텀 ID)** 으로 추가.
 - 채널(방) 3종: 🏛️ **대회의실**(브레인스토밍) · 🎯 **지휘실**(지휘·배분·검수) · ☕ **라운지**(자유 대화)
-- 탭 4종: **회의실**(채팅) · **작업실**(산출물) · **에이전트 현황**(상태·토큰·비용) · **공유 메모**(브리프)
+- 탭 4종: **회의실**(채팅) · **작업실**(산출물) · **에이전트 현황**(모델·상태·토큰·비용) · **공유 메모**(브리프)
 - 하단 원터치 `@멘션` 칩, `@` 자동완성, 실시간 타이핑/워크플로우 스테퍼
-- **데모 모드**(키 없이 즉시 체험) + **OpenAI BYOK 실연동**(스트리밍)
+- **데모 모드**(키 없이 즉시 체험) + **실연동**(각사 SSE 스트리밍)
 - 다크/라이트 테마, PC/모바일 반응형, PWA 메타 태그
 
 빌드 도구가 없습니다. 정적 파일만으로 동작하며 그대로 정적 호스팅에 올릴 수 있습니다.
@@ -63,7 +67,7 @@ py -m http.server 8080
 ```
 
 - 코드를 고치면 **브라우저 새로고침(F5)** 만으로 반영됩니다(빌드 단계 없음). `Ctrl + Shift + R`로 캐시를 비우면 확실합니다.
-- VS Code로 폴더를 열고 편집하는 것을 권장합니다. `js/config.js`(에이전트·프리셋), `js/ui.js`(화면),
+- VS Code로 폴더를 열고 편집하는 것을 권장합니다. `js/config.js`(에이전트·모델·가격), `js/ui.js`(화면),
   `js/engine.js`(진행 순서)만 알면 대부분의 수정이 됩니다.
 - 수정 후 반영하려면:
 
@@ -77,22 +81,80 @@ git push
 
 ---
 
-## 3. OpenAI 연결 (BYOK)
+## 3. API 연결 (3개 프로바이더, 각각 BYOK)
 
-1. <https://platform.openai.com/api-keys> → **Create new secret key** → `sk-...` 복사
-2. 이 앱 우측 상단 **⚙ 설정** → API Key 붙여넣기 → 모델 선택 → **연결 테스트** → **저장**
-3. 키를 새로 저장하면 데모 모드가 자동으로 꺼지고, 이후 요청은 브라우저에서
-   `https://api.openai.com/v1/chat/completions` 로 직접 나갑니다.
+우측 상단 **⚙ 설정 · API 연결** 에서 세 칸을 각각 채웁니다. **셋 다 넣을 필요는 없습니다**
+(넣은 것만 실연동에 쓰이고, 나머지 에이전트는 키가 있는 모델로 자동 대체됩니다).
 
-크레딧/결제는 <https://platform.openai.com/settings/organization/billing> 에서 확인합니다.
-선불 크레딧 충전과 프로모션 크레딧이 같은 화면에 표시되며, 잔액이 0이면 API가 `429`로 거절됩니다
-(앱은 이 경우 파이프라인을 즉시 멈추고 안내를 띄웁니다).
+| 프로바이더 | 키 발급 | 저장 위치 | 호출 주소 |
+|---|---|---|---|
+| OpenAI | <https://platform.openai.com/api-keys> | `localStorage` `providers.openai.apiKey` | `https://api.openai.com/v1/chat/completions` |
+| Anthropic (Claude) | <https://platform.claude.com/settings/keys> | `providers.anthropic.apiKey` | `https://api.anthropic.com/v1/messages` |
+| Google (Gemini) | <https://aistudio.google.com/apikey> | `providers.google.apiKey` | `https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse` |
+
+1. 키를 붙여넣고 그 줄의 **연결 테스트** 를 누르면 목록 조회로 키를 검증합니다(토큰 소모 없음).
+2. **저장** 하면 키가 있던 프로바이더만 실연동으로 전환되고 데모 모드는 자동으로 꺼집니다.
+3. **기본 모델** 은 “모델을 지정하지 않은 에이전트”가 쓰는 모델입니다. 목록에서 고르거나 ID를 직접 입력합니다.
+
+### 3.1 프로바이더별 요청 형식 (브라우저 직접 호출)
+
+- **OpenAI** — `POST /chat/completions`, `Authorization: Bearer`, SSE + `stream_options.include_usage: true`.
+  계획(JSON) 호출만 비스트리밍 + `response_format: {type:'json_object'}`.
+- **Anthropic** — `POST /messages`, 헤더 `x-api-key`, `anthropic-version: 2023-06-01`,
+  **`anthropic-dangerous-direct-browser-access: true`** (브라우저 CORS 허용용 공식 헤더), `stream: true`.
+  `system` 은 메시지가 아니라 최상위 문자열로 보내고, `max_tokens` 는 필수라 4096으로 보냅니다.
+- **Gemini** — `POST /v1beta/models/{model}:streamGenerateContent?alt=sse&key={apiKey}`,
+  `systemInstruction` + `contents`, `generationConfig.maxOutputTokens`. `usageMetadata` 로 토큰을 집계하고,
+  `thought: true` 파트는 말풍선에서 제외합니다.
+- **temperature** 는 지원하는 모델에만 보냅니다(GPT-5/6 계열·Claude 5 계열·Gemini 4/3.6+ 는 샘플링 파라미터를
+  무시하거나 거부하므로 `js/config.js` 의 `temp` 플래그로 제어).
 
 > **키 보관 주의** — 키는 그 브라우저의 `localStorage`에만 저장되고 이 저장소나 서버로 전송되지 않습니다.
 > 공용 PC나 공개 배포에서는 키를 브라우저에 두지 말고, 아래 "확장 포인트"의 프록시를 두세요.
 
-비용은 상단 **에이전트 현황** 탭에서 호출 수·입출력 토큰·**추정 비용**으로 볼 수 있습니다
-(`js/config.js`의 `PRICING`은 공개 가격표 기반 추정치입니다).
+비용은 **에이전트 현황** 탭에서 호출 수·입출력 토큰·**모델별 추정 비용**으로 볼 수 있습니다
+(`js/config.js`의 `PRICING` 은 2026-12-01 기준 각사 공개 가격표입니다).
+
+### 3.2 에이전트별 모델 바꾸는 방법 (3가지)
+
+1. **에이전트 현황 탭 카드의 모델 드롭다운** — 카드마다 있는 `gpt-6.2-sol ▾` 를 열어 바로 전환.
+   프로바이더별로 묶여 있어 `claude-sonnet-5-5 → claude-opus-5-5`, `gpt-6.2-sol → gpt-6.2-astra` 처럼
+   같은 회사 안에서 티어만 바꾸거나, 다른 회사 모델로 갈아탈 수 있습니다. `직접 입력…` 을 고르면 편집 창이 열립니다.
+2. **`모델 변경` 버튼 / 사이드바 연필 아이콘** — 에이전트 편집 창에서 **이름 · 역할 · 프로바이더 · 담당 모델** 을 한 번에 수정.
+3. **전체 교체** — 편집 창의 **프로바이더** 를 바꾸면 담당 모델 목록이 그 회사 모델로만 다시 채워집니다.
+
+모델을 비우면 설정의 **기본 모델** 을 씁니다. 목록에 없는 신규 모델은 `담당 모델 → 직접 입력` 에서
+정확한 API 모델 ID를 넣으면 됩니다(예: `gpt-6.2-astra`). 프리셋에 없는 ID도 그대로 호출합니다.
+
+말풍선에는 **그 답변을 실제로 만든 모델 ID** 가, 에이전트 현황 카드에는 **배정된 모델 ID** 가 표시됩니다.
+
+### 3.3 기본 배정과 모델 목록 (2026-12-01 기준 공식 ID)
+
+| 에이전트 | 기본 모델 | 프로바이더 |
+|---|---|---|
+| 캡틴 (계획·종합) | `gpt-6.2-sol` | OpenAI |
+| 스카우트 (리서치) | `gemini-4-hydrogen` | Google |
+| 라이터 (카피·문서) | `claude-sonnet-5-5` | Anthropic |
+| 비주얼 (아트디렉션) | `gemini-4-neon` | Google |
+| 크리틱 (검수) | `gpt-6.2-astra` | OpenAI |
+
+**OpenAI** — `gpt-6.2-astra`($8/$40), `gpt-6.2-sol`($2/$10), `gpt-6-luna`($0.10/$0.50),
+`gpt-6.1-terra`($1/$5), `gpt-5.6-sol`($4/$20), `gpt-5.4-mini`($0.75/$4.50), `gpt-5.2`($1.75/$14),
+`gpt-5-mini`($0.25/$2), `gpt-4.1`($2/$8), `gpt-4.1-mini`($0.40/$1.60), `gpt-4o`($2.50/$10), `gpt-4o-mini`($0.15/$0.60)
+
+**Anthropic (Claude)** — `claude-fable-5-2`($8/$40), `claude-opus-5-5`($4/$20), `claude-sonnet-5-5`($2/$10),
+`claude-haiku-5-5`($0.10/$0.50), `claude-opus-5`($5/$25), `claude-opus-4-8`($5/$25),
+`claude-sonnet-5`($2/$10), `claude-sonnet-4-6`($3/$15)
+
+**Google (Gemini)** — `gemini-4-carbon`($4/$20), `gemini-4-argon`($4/$20), `gemini-4-neon`($3/$15),
+`gemini-4-hydrogen`($1.50/$7.50), `gemini-3.8-flash`($0.75/$3.75), `gemini-3.6-flash`($0.75/$3.75),
+`gemini-3.5-flash-lite`($0.30/$2.50), `gemini-3.1-flash-lite`($0.10/$0.40)
+
+> 괄호는 **1M 토큰당 입력/출력 USD**(공개 가격). 배치·캐시·장문 할인은 반영하지 않은 단순 추정치입니다.
+> 모델이 단종되면(예: `gemini-2.5-*`, `claude-sonnet-4-5`) 404/400 오류가 나고, 앱은 그 사실을 그대로 알려 줍니다.
+> 단종·신모델 목록은 각사 문서에서 확인하세요 — OpenAI · Anthropic · Google 순서대로 링크:
+> <https://developers.openai.com/api/docs/models>, <https://platform.claude.com/docs/en/models/overview>,
+> <https://ai.google.dev/gemini-api/docs/models>
 
 ---
 
@@ -106,24 +168,25 @@ agent-war-room/
 ├─ manifest.webmanifest  # PWA 매니페스트
 ├─ icon.svg              # 앱 아이콘
 └─ js/
-   ├─ config.js          # ★ 에이전트 역할/프롬프트, 채널, 프리셋, 모델, 가격표
+   ├─ config.js          # ★ 에이전트 역할/프롬프트, 채널, 프리셋, 프로바이더, 모델, 가격표
    ├─ store.js           # localStorage 스키마(awr.v2), 마이그레이션, 사용량/내보내기
-   ├─ ui.js              # ★ 렌더러: 탭·채널·메시지·산출물·현황·메모·테마
+   ├─ ui.js              # ★ 렌더러: 탭·채널·메시지·산출물·현황·설정·모델 선택
    ├─ markdown.js        # 의존성 없는 마크다운 렌더러(표·코드·@멘션 하이라이트)
-   ├─ openai.js          # Chat Completions 클라이언트(SSE 스트리밍, usage, 에러 매핑)
-   ├─ engine.js          # ★ 오케스트레이터: 계획 → 배분 → 실행 → 종합
+   ├─ llm.js             # ★ 멀티 프로바이더 클라이언트(OpenAI·Anthropic·Gemini SSE)
+   ├─ openai.js          # 2.x 호환용 재수출(→ llm.js)
+   ├─ engine.js          # ★ 오케스트레이터: 계획 → 배분 → 실행 → 종합 (에이전트별 모델)
    └─ demo.js            # 데모 대본 엔진 (같은 이벤트를 흉내)
 ```
 
-> `tests/`(Playwright 검증 스크립트)와 `screenshots/`는 개발용이라 이 저장소에는 넣지 않았습니다.
-> 앱 실행에는 필요 없는 파일입니다.
+> `tests/`(Playwright 검증 스크립트)와 `screenshots/`는 개발용이라 배포에는 필요 없습니다.
 
 **책임 경계**
 
 | 모듈 | 책임 | 바꿔도 되는 것 |
 |---|---|---|
-| `config.js` | 팀 구성·성격·프리셋·가격표 | 거의 모든 제품 성격 |
-| `engine.js` | 어떤 순서로 누구를 부를지 | 프롬프트 전략, 새 모델 백엔드 |
+| `config.js` | 팀 구성·성격·프리셋·프로바이더·모델·가격표 | 거의 모든 제품 성격 |
+| `llm.js` | 각사 API 형식·헤더·SSE 파싱·오류 매핑 | 새 프로바이더 추가 |
+| `engine.js` | 어떤 순서로 누구를 부를지, 어느 모델로 부를지 | 프롬프트 전략 |
 | `ui.js` | 화면과 입력 | 디자인·컴포넌트 |
 | `store.js` | 저장 방식 | IndexedDB/Supabase 등으로 교체 |
 | `app.js` | 위 셋의 배선 | 거의 손댈 일 없음 |
@@ -145,74 +208,107 @@ agent-war-room/
 ### 5.2 엔진 ↔ UI 이벤트 계약
 
 `engine.js`와 `demo.js`는 **같은 이벤트**를 emit하고, `app.js`가 이를 상태에 반영합니다.
-새 엔진(Anthropic, 로컬 Ollama, 사내 API)을 붙일 때도 이 계약만 지키면 UI는 그대로 동작합니다.
+새 엔진(로컬 Ollama, 사내 API)을 붙일 때도 이 계약만 지키면 UI는 그대로 동작합니다.
 
 ```js
 { type:'status',      text }
 { type:'stage',       id, status:'active'|'done' }        // STAGES 5단계
-{ type:'plan',        steps:[{agentId, task}], note, artifactTitle }
-{ type:'agent-start', agentId, kind:'plan'|'msg'|'final' }
+{ type:'plan',        steps:[{agentId, task, model}], note, artifactTitle }
+{ type:'agent-start', agentId, kind:'plan'|'msg'|'final', model, provider }
 { type:'agent-delta', agentId, delta, full }              // 스트리밍 누적 텍스트
 { type:'agent-end',   agentId, kind }
-{ type:'usage',       agentId, usage:{in, out} }           // 토큰 사용량
+{ type:'usage',       agentId, usage:{in, out}, model }    // 토큰 사용량 + 모델
+{ type:'notice',      text }                              // 키 없음 → 모델 대체 안내
 { type:'error',       message, soft? }
 { type:'end',         reason:'done'|'aborted'|'error' }
 ```
 
-### 5.3 프롬프트 설계 요점
+### 5.3 모델 배정 해석 순서
+
+1. 에이전트에 배정된 모델의 프로바이더 키가 있으면 → **그 모델 그대로** 호출.
+2. 없으면 → 설정의 **기본 모델**(키가 있는 경우)로 대체하고 `notice` 로 한 번 알립니다.
+3. 그것도 없으면 → 키가 있는 **다른 프로바이더의 기본 모델**로 대체합니다.
+4. 키가 하나도 없으면 → “데모 모드를 끄고 키를 넣어라”는 명확한 오류를 띄우고 멈춥니다.
+
+### 5.4 프롬프트 설계 요점
 
 - 모든 에이전트 프롬프트에 **`▶ 착수: …` 한 줄 → 본문** 규칙을 넣어 "알겠습니다"식 빈 응답을 막습니다.
 - `@이름`으로 다음 담당을 호출하게 해 대화가 릴레이처럼 이어집니다.
-- **공유 메모**(브리프/규칙)는 모든 시스템 프롬프트 뒤에 붙습니다. 비어 있으면 토큰을 쓰지 않습니다.
-- 캡틴의 계획은 `response_format: json_object`로 받아 파싱하고, 실패하면 기본 순서로 폴백합니다.
-- 401/403/404/429는 파이프라인을 즉시 중단합니다(같은 실패를 5번 반복하지 않음).
+- 팀 구성 블록에 각자의 **모델 ID** 를 넣어, 모델별 강점을 살린 역할 분담을 유도합니다.
+- 캡틴의 계획은 JSON 으로 받아 파싱하고, 실패하면 기본 순서로 폴백합니다.
+- 401/403/404/429/키없음 은 파이프라인을 즉시 중단합니다(같은 실패를 5번 반복하지 않음).
 
 ---
 
-## 6. 확장 포인트 (Codex / Claude Code 로 이어가기)
+## 6. 검증 (개발용)
+
+```bash
+cd agent-war-room
+python3 -m http.server 8811 &
+PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify.py            # 데모·UI 전반
+PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_providers.py  # 3사 실연동(모의)
+```
+
+- `tests/verify.py` — 데모 파이프라인 완주, 모델명 표시, 카드에서 모델 전환·`localStorage` 유지,
+  편집 창의 프로바이더/모델/커스텀 입력, 설정의 3개 키 칸, PC·모바일 레이아웃, **콘솔 에러 0건**.
+- `tests/verify_providers.py` — Playwright route 로 세 프로바이더 응답을 흉내 내
+  **요청 URL·헤더·본문 형식**, SSE 누적, 토큰 집계, 키 없음 대체, 401 안내를 검증합니다.
+  스크린샷은 `screenshots/` 에 저장됩니다.
+
+---
+
+## 7. 확장 포인트 (Codex / Claude Code 로 이어가기)
 
 1. **에이전트 추가** — UI의 `+ 추가`로 즉시. 코드로 고정하려면 `js/config.js`의 `DEFAULT_AGENTS`에 객체 추가
-   (`stage`는 `STAGES`의 id 중 하나).
-2. **새 모델 백엔드** — `js/engine.js`의 `runLive`를 복제해 `runAnthropic()` 등을 만들고
-   `app.js`의 엔진 선택부(`useDemo() ? runDemo : runLive`)에 분기 추가. 5.2의 이벤트만 emit하면 됩니다.
-3. **서버 프록시** — `js/openai.js`의 `chat()`에서 `baseUrl`만 사내 Worker/Express 주소로 바꾸고,
-   키는 서버 환경변수로 옮기세요. 요청/응답 형태(SSE)는 OpenAI 호환을 유지하면 그대로 동작합니다.
-4. **저장소 교체** — `js/store.js`의 `load()`/`save()`만 교체. `awr.v2` 스키마는 아래 참고.
-5. **산출물 종류 확장** — `app.js`의 `addArtifact()`에서 `kind`를 늘리고(예: `sheet`),
-   `ui.js`의 `renderArtifacts()` 카드 배지만 추가하면 됩니다.
-6. **PWA 오프라인** — `sw.js`(cache-first)를 추가하고 `app.js`에서 등록. 네트워크가 없을 때
-   데모 모드는 완전히 동작합니다.
-7. **다국어/브랜딩** — UI 문자열은 `ui.js`/`index.html`에 모여 있습니다. 테마 색은 `styles.css` 상단 변수만 고치면 됩니다.
+   (`stage`는 `STAGES`의 id 중 하나, `model` 은 모델 ID).
+2. **모델 추가/교체** — `js/config.js`의 `MODELS`(id·provider·label·temp)와 `PRICING` 에 한 줄씩.
+   UI 드롭다운과 가격 계산이 자동으로 따라옵니다.
+3. **새 프로바이더** — `PROVIDERS` 에 항목 추가 + `js/llm.js` 에 `chatXxx()` 를 만들고 `chat()` 의 switch 에 연결.
+   5.2의 이벤트만 emit하면 UI 는 그대로 동작합니다.
+4. **서버 프록시** — 설정의 프로바이더별 `Base URL` 을 사내 Worker/Express 주소로 바꾸고 키는 서버 환경변수로.
+5. **저장소 교체** — `js/store.js`의 `load()`/`save()`만 교체.
+6. **PWA 오프라인** — `sw.js`(cache-first)를 추가하고 `app.js`에서 등록. 데모 모드는 오프라인에서도 완전히 동작합니다.
 
-### localStorage 스키마 (`awr.v2`)
+### localStorage 스키마 (`awr.v2`, 3.0)
 
 ```jsonc
 {
   "version": 2,
-  "settings": { "apiKey": "", "model": "gpt-4o-mini", "baseUrl": "https://api.openai.com/v1",
-                "demo": true, "temperature": 0.8, "speed": 1, "theme": "dark" },
+  "settings": {
+    "providers": {
+      "openai":    { "apiKey": "", "baseUrl": "https://api.openai.com/v1" },
+      "anthropic": { "apiKey": "", "baseUrl": "https://api.anthropic.com/v1" },
+      "google":    { "apiKey": "", "baseUrl": "https://generativelanguage.googleapis.com/v1beta" }
+    },
+    "model": "gpt-6.2-sol", "demo": true, "temperature": 0.8, "speed": 1, "theme": "dark"
+  },
   "agents":   [{ "id": "captain", "name": "캡틴", "emoji": "👑", "role": "Captain",
                  "roleKo": "대장 · 오케스트레이터", "color": "#f5b942", "stage": "plan",
-                 "system": "…" }],
+                 "model": "gpt-6.2-sol", "system": "…" }],
   "channels": [{ "id": "ch_ops", "name": "지휘실", "mode": "ops",
-                 "messages": [], "plan": [], "stages": {},
+                 "messages": [{ "role": "agent", "agentId": "writer", "model": "claude-sonnet-5-5", "text": "…" }],
+                 "plan": [], "stages": {},
                  "artifacts": [{ "id": "art_…", "title": "…", "kind": "doc|code",
                                  "agentId": "captain", "text": "…", "createdAt": 0 }],
                  "memo": { "brief": "", "rules": "" },
-                 "usage": { "calls": 0, "in": 0, "out": 0, "byAgent": {} } }],
+                 "usage": { "calls": 0, "in": 0, "out": 0,
+                            "byAgent": { "writer": { "calls": 1, "in": 120, "out": 80, "model": "claude-sonnet-5-5" } } } }],
   "activeChannelId": "ch_ops"
 }
 ```
 
-> 이전 버전(`awr.v1`, 방=대화)은 첫 실행 시 지휘실 모드 채널로 자동 이관됩니다.
+> 2.x 데이터(`settings.apiKey`, `settings.baseUrl`, `agents[].model` 없음)는 첫 실행 시
+> **OpenAI 키를 `providers.openai` 로 이관**하고 에이전트는 기본 모델을 쓰도록 자동 변환됩니다.
+> 이전 버전(`awr.v1`, 방=대화)도 지휘실 채널로 이관됩니다.
 
 ---
 
-## 7. 알려진 한계 / 다음 후보
+## 8. 알려진 한계 / 다음 후보
 
-- 브라우저에서 `api.openai.com`으로 직접 호출하므로 **키가 브라우저에 남습니다.** 실서비스는 프록시 권장.
+- 브라우저에서 각사 API로 직접 호출하므로 **키가 브라우저에 남습니다.** 실서비스는 프록시 권장.
+- Anthropic 브라우저 직접 호출은 조직 설정에 따라 CORS 가 막힐 수 있습니다(그 경우 프록시 Base URL 사용).
 - 글자 크기가 16px보다 작은 입력창에서 iOS가 자동 확대되거나, 특정 네트워크에서 CORS로 막히면
-  설정의 `baseUrl`을 프록시로 바꿔 우회합니다.
+  설정의 `Base URL` 을 프록시로 바꿔 우회합니다.
 - 스트리밍 중 응답이 끊기면 그때까지 받은 텍스트만 남습니다(재시도 버튼은 아직 없음).
 - 아티팩트는 채널당 최근 60개까지만 저장(용량 보호). 필요하면 `store.js`의 `save()` 상한 조정.
 - 팀 대화가 길어지면 프롬프트가 잘립니다(최근 18~30개 메시지, 앞부분 절단). 요약 압축은 미구현.

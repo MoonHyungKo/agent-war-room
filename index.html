@@ -155,7 +155,7 @@
       <div class="pane-head">
         <div>
           <h2>에이전트 현황</h2>
-          <p id="usageSub">이 채널의 호출·토큰·추정 비용입니다.</p>
+          <p id="usageSub">이 채널의 모델·호출·토큰·추정 비용입니다.</p>
         </div>
         <div class="pane-actions">
           <button class="btn-ghost sm" id="resetUsageBtn">사용량 초기화</button>
@@ -163,7 +163,7 @@
       </div>
       <div class="usage-strip" id="usageStrip"></div>
       <div class="agent-cards" id="agentCards"></div>
-      <p class="pane-note">비용은 공개 가격표 기준 <b>추정치</b>입니다. 실제 청구는 OpenAI 대시보드에서 확인하세요.</p>
+      <p class="pane-note">비용은 각사 공개 가격표 기준 <b>추정치</b>입니다(모델별 단가 적용). 실제 청구는 OpenAI · Anthropic · Google 콘솔에서 확인하세요.</p>
     </section>
 
     <!-- ============ 뷰: 공유 메모 ============ -->
@@ -221,24 +221,10 @@
 <div class="modal" id="settingsModal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-head">
-      <h2 id="settingsTitle">설정</h2>
+      <h2 id="settingsTitle">설정 · API 연결</h2>
       <button class="icon-btn" data-close="settingsModal" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     </div>
     <div class="modal-body">
-      <div class="field">
-        <label for="apiKeyInput">OpenAI API Key</label>
-        <div class="input-inline">
-          <input id="apiKeyInput" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-          <button class="btn-ghost" id="toggleKeyBtn" type="button">보기</button>
-        </div>
-        <p class="help">키는 이 브라우저의 <code>localStorage</code>에만 저장되고 서버로 전송되지 않습니다. 요청은 브라우저에서 <code>api.openai.com</code>으로 직접 나갑니다.</p>
-      </div>
-
-      <div class="field">
-        <label for="modelSelect">모델</label>
-        <select id="modelSelect"></select>
-      </div>
-
       <div class="field row">
         <div>
           <label>데모 모드</label>
@@ -247,15 +233,111 @@
         <label class="switch"><input type="checkbox" id="demoToggle" /><span></span></label>
       </div>
 
+      <div class="prov-list" id="providerList">
+        <!-- OpenAI -->
+        <section class="prov" data-provider="openai">
+          <div class="prov-head">
+            <span class="prov-dot" style="background:#10a37f"></span>
+            <b>OpenAI</b>
+            <span class="prov-state" id="state_openai">키 없음</span>
+            <a class="prov-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer noopener">키 발급 ↗</a>
+          </div>
+          <div class="field">
+            <label for="key_openai">OpenAI API Key</label>
+            <div class="input-inline">
+              <input id="key_openai" data-key="openai" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+              <button class="btn-ghost" data-reveal="openai" type="button">보기</button>
+            </div>
+          </div>
+          <div class="prov-actions">
+            <button class="btn-ghost sm" data-test="openai" type="button">연결 테스트</button>
+            <span class="test-result" id="test_openai"></span>
+          </div>
+          <details class="prov-adv">
+            <summary>고급 · Base URL</summary>
+            <div class="field">
+              <label for="base_openai">Base URL</label>
+              <input id="base_openai" data-base="openai" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
+            </div>
+          </details>
+        </section>
+
+        <!-- Anthropic -->
+        <section class="prov" data-provider="anthropic">
+          <div class="prov-head">
+            <span class="prov-dot" style="background:#d97757"></span>
+            <b>Anthropic (Claude)</b>
+            <span class="prov-state" id="state_anthropic">키 없음</span>
+            <a class="prov-link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer noopener">키 발급 ↗</a>
+          </div>
+          <div class="field">
+            <label for="key_anthropic">Anthropic API Key</label>
+            <div class="input-inline">
+              <input id="key_anthropic" data-key="anthropic" type="password" placeholder="sk-ant-..." autocomplete="off" spellcheck="false" />
+              <button class="btn-ghost" data-reveal="anthropic" type="button">보기</button>
+            </div>
+            <p class="help">브라우저 직접 호출용 헤더(<code>anthropic-dangerous-direct-browser-access</code>)를 함께 보냅니다.</p>
+          </div>
+          <div class="prov-actions">
+            <button class="btn-ghost sm" data-test="anthropic" type="button">연결 테스트</button>
+            <span class="test-result" id="test_anthropic"></span>
+          </div>
+          <details class="prov-adv">
+            <summary>고급 · Base URL</summary>
+            <div class="field">
+              <label for="base_anthropic">Base URL</label>
+              <input id="base_anthropic" data-base="anthropic" type="text" placeholder="https://api.anthropic.com/v1" spellcheck="false" />
+            </div>
+          </details>
+        </section>
+
+        <!-- Google -->
+        <section class="prov" data-provider="google">
+          <div class="prov-head">
+            <span class="prov-dot" style="background:#4285f4"></span>
+            <b>Google (Gemini)</b>
+            <span class="prov-state" id="state_google">키 없음</span>
+            <a class="prov-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer noopener">키 발급 ↗</a>
+          </div>
+          <div class="field">
+            <label for="key_google">Google AI Studio API Key</label>
+            <div class="input-inline">
+              <input id="key_google" data-key="google" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false" />
+              <button class="btn-ghost" data-reveal="google" type="button">보기</button>
+            </div>
+          </div>
+          <div class="prov-actions">
+            <button class="btn-ghost sm" data-test="google" type="button">연결 테스트</button>
+            <span class="test-result" id="test_google"></span>
+          </div>
+          <details class="prov-adv">
+            <summary>고급 · Base URL</summary>
+            <div class="field">
+              <label for="base_google">Base URL</label>
+              <input id="base_google" data-base="google" type="text" placeholder="https://generativelanguage.googleapis.com/v1beta" spellcheck="false" />
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <p class="help keys-note">키는 이 브라우저의 <code>localStorage</code>에만 저장되고 서버로 전송되지 않습니다. 에이전트마다 다른 프로바이더의 모델을 배정할 수 있습니다.</p>
+
       <div class="field">
-        <label for="baseUrlInput">API Base URL <span class="opt">고급</span></label>
-        <input id="baseUrlInput" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
-        <p class="help">프록시·게이트웨이를 쓸 때만 바꾸세요. 비워두면 OpenAI 기본 주소를 사용합니다.</p>
+        <label>에이전트별 이름·역할·모델 <span class="opt">여기서 바로 바꾸고 저장</span></label>
+        <div class="set-agents" id="settingsAgentList"></div>
+        <p class="help">프로바이더를 바꾸면 담당 모델 목록이 그 회사 모델로 다시 채워집니다. 목록에 없으면 <b>직접 입력</b>.</p>
+      </div>
+
+      <div class="field">
+        <label for="modelInput">기본 모델 <span class="opt">모델을 지정하지 않은 에이전트가 사용</span></label>
+        <input id="modelInput" type="text" list="modelOptions" placeholder="gpt-6.2-sol" autocomplete="off" spellcheck="false" />
+        <p class="help">목록에서 고르거나 공식 모델 ID 를 직접 입력하세요. 예: <code>gpt-6.2-sol</code>, <code>claude-sonnet-5-5</code>, <code>gemini-4-hydrogen</code></p>
       </div>
 
       <div class="field">
         <label for="tempInput">창의성 (temperature) <span class="opt" id="tempValue">0.8</span></label>
         <input id="tempInput" type="range" min="0" max="1.3" step="0.1" value="0.8" />
+        <p class="help">temperature 를 지원하는 모델에만 적용됩니다. 추론형 모델은 자동으로 제외합니다.</p>
       </div>
 
       <div class="field row">
@@ -268,11 +350,6 @@
           <button data-theme="light">라이트</button>
         </div>
       </div>
-
-      <div class="test-row">
-        <button class="btn" id="testKeyBtn" type="button">연결 테스트</button>
-        <span class="test-result" id="testResult"></span>
-      </div>
     </div>
     <div class="modal-foot">
       <button class="btn-ghost" id="resetAllBtn" type="button">모든 데이터 초기화</button>
@@ -283,6 +360,8 @@
     </div>
   </div>
 </div>
+
+<datalist id="modelOptions"></datalist>
 
 <!-- ============ AGENT MODAL ============ -->
 <div class="modal" id="agentModal" hidden>
@@ -317,6 +396,21 @@
         <select id="agentStage"></select>
         <p class="help">이 에이전트가 일할 때 오른쪽 진행 단계에서 어느 칸이 켜질지 정합니다.</p>
       </div>
+      <div class="field-grid two">
+        <div class="field">
+          <label for="agentProvider">프로바이더</label>
+          <select id="agentProvider"></select>
+        </div>
+        <div class="field">
+          <label for="agentModelSelect">담당 모델</label>
+          <select id="agentModelSelect"></select>
+        </div>
+      </div>
+      <div class="field" id="agentCustomWrap" hidden>
+        <label for="agentModelInput">커스텀 모델 ID <span class="opt">목록에 없는 신규 모델</span></label>
+        <input id="agentModelInput" type="text" list="modelOptions" placeholder="예: gpt-6.2-astra" autocomplete="off" spellcheck="false" />
+      </div>
+      <p class="help" id="agentModelHelp">비우면 기본 모델을 사용합니다.</p>
       <div class="field">
         <label for="agentSystem">시스템 프롬프트</label>
         <textarea id="agentSystem" rows="5" placeholder="이 에이전트가 어떤 관점으로 답할지 적어주세요."></textarea>

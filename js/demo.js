@@ -3,6 +3,7 @@
  *
  * engine.js 와 같은 이벤트를 내보내므로 UI는 둘을 구분하지 않습니다.
  * 채널 모드(ops / board / lounge / @all)에 맞는 대본을 고릅니다.
+ * 에이전트별로 배정된 실제 모델 ID(agent.model)를 그대로 이벤트에 실어 보냅니다.
  * 대본을 바꾸고 싶으면 이 파일만 수정하세요.
  */
 
@@ -32,10 +33,14 @@ function fakeUsage(promptText, outText) {
   return { in: Math.round((String(promptText).length + 640) / 3.6), out: Math.round(String(outText).length / 3.2) };
 }
 
+/** 에이전트에 배정된 모델 ID (없으면 기본 모델) */
+const modelOf = (agents, settings, id) =>
+  agents.find((a) => a.id === id)?.model || settings.model || 'gpt-6.2-sol';
+
 /* ------------------------------------------------------------------ */
 /* 대본: 지휘실 (ops)                                                  */
 /* ------------------------------------------------------------------ */
-function opsScript({ prompt, agents }) {
+function opsScript({ prompt, agents, settings }) {
   const has = (id) => agents.some((a) => a.id === id);
   const name = (id) => agents.find((a) => a.id === id)?.name || id;
   const topic = clip(prompt, 34);
@@ -56,9 +61,9 @@ function opsScript({ prompt, agents }) {
   const planText = [
     `▶ 착수: “${topic}”을 4주·예산 안에서 굴러가게 만드는 게 목표입니다. 담당을 나눕니다.`,
     ``,
-    `| # | 담당 | 맡길 일 |`,
-    `|---|---|---|`,
-    ...steps.map((s, i) => `| ${i + 1} | @${name(s.agentId)} | ${TASKS[s.agentId] || s.task} |`),
+    `| # | 담당 | 맡길 일 | 모델 |`,
+    `|---|---|---|---|`,
+    ...steps.map((s, i) => `| ${i + 1} | @${name(s.agentId)} | ${TASKS[s.agentId] || s.task} | \`${modelOf(agents, settings, s.agentId)}\` |`),
     ``,
     `먼저 @${name(steps[0]?.agentId || 'captain')} 부터. 기준은 **납기·수정 횟수·톤 일치**입니다.`,
   ].join('\n');
@@ -162,7 +167,7 @@ function opsScript({ prompt, agents }) {
 /* ------------------------------------------------------------------ */
 /* 대본: 대회의실 (board)                                              */
 /* ------------------------------------------------------------------ */
-function boardScript({ prompt, agents }) {
+function boardScript({ prompt, agents, settings }) {
   const has = (id) => agents.some((a) => a.id === id);
   const name = (id) => agents.find((a) => a.id === id)?.name || id;
   const topic = clip(prompt, 30);
@@ -179,7 +184,7 @@ function boardScript({ prompt, agents }) {
   const planText = [
     `▶ 착수: “${topic}” 주제로 판을 엽니다. 정답 대신 **쓸 만한 각도**를 모으겠습니다.`,
     ``,
-    ...steps.map((s) => `- @${name(s.agentId)} · ${s.task}`),
+    ...steps.map((s) => `- @${name(s.agentId)} · ${s.task} · \`${modelOf(agents, settings, s.agentId)}\``),
     ``,
     `한 명씩 짧게 던지고, 제가 마지막에 3개로 좁히겠습니다.`,
   ].join('\n');
@@ -315,14 +320,17 @@ export async function runDemo({
   const name = (id) => agents.find((a) => a.id === id)?.name || id;
   const captain = agents.find((a) => a.id === 'captain') || agents[0];
 
+  const modelFor = (agent) => agent.model || settings.model || 'gpt-6.2-sol';
+
   const say = async (agent, text, kind = 'msg') => {
-    ev({ type: 'agent-start', agentId: agent.id, kind });
+    const model = modelFor(agent);
+    ev({ type: 'agent-start', agentId: agent.id, kind, model });
     await typeOut(text, {
       signal, speed,
       onDelta: (d, full) => ev({ type: 'agent-delta', agentId: agent.id, delta: d, full }),
     });
     ev({ type: 'agent-end', agentId: agent.id, kind });
-    ev({ type: 'usage', agentId: agent.id, usage: fakeUsage(prompt, text) });
+    ev({ type: 'usage', agentId: agent.id, usage: fakeUsage(prompt, text), model });
   };
 
   try {
@@ -339,7 +347,7 @@ export async function runDemo({
     /* ---- 계획 ---- */
     const script = all
       ? {
-        steps: agents.filter((a) => a.id !== 'captain').map((a) => ({ agentId: a.id, task: `${a.roleKo} 관점에서 핵심 한 가지` })),
+        steps: agents.filter((a) => a.id !== 'captain').map((a) => ({ agentId: a.id, task: `${a.roleKo} 관점에서 핵심 한 가지`, model: modelFor(a) })),
         planText: `전원 한마디씩 듣겠습니다.\n\n${agents.filter((a) => a.id !== 'captain').map((a) => `@${a.name}`).join(' ')}`,
         block: {},
         finalText: [
@@ -354,7 +362,12 @@ export async function runDemo({
         ].join('\n'),
         artifactTitle: '',
       }
-      : mode === 'board' ? boardScript({ prompt, agents }) : opsScript({ prompt, agents });
+      : mode === 'board' ? boardScript({ prompt, agents, settings }) : opsScript({ prompt, agents, settings });
+
+    script.steps = script.steps.map((s) => ({
+      ...s,
+      model: s.model || modelOf(agents, settings, s.agentId),
+    }));
 
     ev({ type: 'stage', id: 'plan', status: 'active' });
     ev({ type: 'status', text: '캡틴이 계획을 세우는 중…' });

@@ -12,8 +12,8 @@ import {
 import { initUI } from './js/ui.js';
 import { runLive } from './js/engine.js';
 import { runDemo } from './js/demo.js';
-import { testKey } from './js/openai.js';
-import { STAGES, MODE_INFO } from './js/config.js';
+import { testKey } from './js/llm.js';
+import { STAGES, MODE_INFO, hasAnyKey, providerName } from './js/config.js';
 
 const state = load();
 if (!state.view) state.view = 'chat';
@@ -26,7 +26,7 @@ let saveTimer = null;
 let pendingArtifactTitle = '';
 
 const channel = () => state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-const useDemo = () => state.settings.demo || !state.settings.apiKey;
+const useDemo = () => state.settings.demo || !hasAnyKey(state.settings);
 
 /* ------------------------------------------------------------------ */
 ui = initUI({
@@ -45,6 +45,7 @@ ui = initUI({
   },
   onAddAgentClick: () => ui.openAgentModal(null),
   onEditAgentClick: (id) => ui.openAgentModal(state.agents.find((a) => a.id === id)),
+  onQuickModel: quickSwitchModel,
   onSaveAgent: saveAgent,
   onDeleteAgent: deleteAgent,
   onOpenSettings: () => ui.openSettings(state.settings),
@@ -177,8 +178,7 @@ async function send(text) {
     ui.renderAgentStatus(state);
     ui.renderMentionBar(state);
     save(state);
-    console.info(`[war-room] ${ch.name} · ${((Date.now() - startedAt) / 1000).toFixed(1)}s · ${useDemo() ? 'demo' : state.settings.model}`);
-  }
+    console.info(`[war-room] ${ch.name} · ${((Date.now() - startedAt) / 1000).toFixed(1)}s · ${useDemo() ? 'demo' : state.settings.model}`);  }
 }
 
 function stop() {
@@ -215,7 +215,12 @@ function handleEvent(ev, ch) {
       break;
 
     case 'agent-start': {
-      const msg = { id: uid('m'), role: 'agent', agentId: ev.agentId, kind: ev.kind || 'msg', text: '', ts: Date.now() };
+      const msg = {
+        id: uid('m'), role: 'agent', agentId: ev.agentId, kind: ev.kind || 'msg',
+        text: '', ts: Date.now(),
+        model: ev.model || state.agents.find((a) => a.id === ev.agentId)?.model || '',
+        provider: ev.provider || '',
+      };
       ch.messages.push(msg);
       currentMessage = msg;
       ui.appendMessage(msg, { streaming: true });
@@ -243,8 +248,7 @@ function handleEvent(ev, ch) {
           ui.renderTabs(state);
         }
         currentMessage = null;
-      }
-      const agent = state.agents.find((a) => a.id === ev.agentId);
+      }      const agent = state.agents.find((a) => a.id === ev.agentId);
       if (agent) { agent._busy = false; ui.renderAgents(state); }
       if (ev.kind === 'msg') markPlan(ev.agentId, 'done');
       ui.renderMentionBar(state);
@@ -253,9 +257,13 @@ function handleEvent(ev, ch) {
     }
 
     case 'usage':
-      addUsage(ch, ev.agentId, ev.usage || {});
+      addUsage(ch, ev.agentId, { ...(ev.usage || {}), model: ev.model || '' });
       if (state.view === 'agents') ui.renderAgentStatus(state);
       scheduleSave();
+      break;
+
+    case 'notice':
+      ui.errorNotice(ev.text);
       break;
 
     case 'error':
@@ -347,12 +355,14 @@ function saveAgent(form) {
     Object.assign(a, {
       name: form.name, emoji: form.emoji, role: form.role, roleKo: form.roleKo,
       color: form.color, system: form.system, stage: form.stage || a.stage,
+      model: form.model || '',
     });
     ui.toast(`${form.name} 수정 완료`);
   } else {
     state.agents.push({
       id: uid('ag'), name: form.name, emoji: form.emoji, role: form.role, roleKo: form.roleKo,
       color: form.color, stage: form.stage || 'create',
+      model: form.model || '',
       system: form.system || `너는 팀의 '${form.name}'다. ${form.roleKo} 역할로 참여하며, 다른 팀원과 @멘션으로 협업한다.`,
       online: true,
     });
@@ -364,8 +374,18 @@ function saveAgent(form) {
   ui.setView(state.view);
 }
 
-function deleteAgent() {
-  const id = ui.els.agentModal.dataset.editing;
+/** 에이전트 현황 카드에서 모델만 바로 바꿀 때 */
+function quickSwitchModel(id, model) {
+  const a = state.agents.find((x) => x.id === id);
+  if (!a || !model) return;
+  a.model = model;
+  save(state);
+  ui.renderAll(state);
+  ui.setView(state.view);
+  ui.toast(`${a.name} → ${model}`);
+}
+
+function deleteAgent() {  const id = ui.els.agentModal.dataset.editing;
   const a = state.agents.find((x) => x.id === id);
   if (!a) return;
   if (a.id === 'captain') { ui.toast('캡틴은 삭제할 수 없습니다'); return; }
@@ -381,30 +401,44 @@ function deleteAgent() {
 /* 설정                                                                */
 /* ------------------------------------------------------------------ */
 function saveSettings(form) {
-  const hadKey = !!state.settings.apiKey;
-  Object.assign(state.settings, form);
-  if (!form.apiKey) state.settings.apiKey = '';
-  if (form.apiKey && !hadKey && form.demo) {
+  const hadKey = hasAnyKey(state.settings);
+  state.settings.providers = form.providers;
+  state.settings.model = form.model;
+  state.settings.demo = !!form.demo;
+  state.settings.temperature = form.temperature;
+  state.settings.theme = form.theme;
+
+  // 설정 모달에서 바로 고친 에이전트 이름·역할·모델
+  (form.agents || []).forEach((row) => {
+    const a = state.agents.find((x) => x.id === row.id);
+    if (!a) return;
+    if (row.name) a.name = row.name;
+    if (row.roleKo) a.roleKo = row.roleKo;
+    if (row.model) a.model = row.model;
+  });
+
+  if (!hadKey && hasAnyKey(state.settings) && form.demo) {
     state.settings.demo = false;
     ui.toast('API 키를 저장하고 데모 모드를 껐습니다');
   } else {
-    ui.toast(form.demo || !form.apiKey ? '저장했습니다 · 데모 모드' : '저장했습니다');
+    ui.toast(state.settings.demo || !hasAnyKey(state.settings) ? '저장했습니다 · 데모 모드' : '저장했습니다');
   }
+
   save(state);
   document.getElementById('settingsModal').hidden = true;
   ui.setTheme(state.settings.theme, false);
-  ui.renderMode(state.settings);
-  ui.renderComposerHints(state);
+  ui.renderAll(state);
+  ui.setView(state.view);
 }
 
-async function testKeyHandler(form) {
-  if (!form.apiKey) { ui.setTestResult('API 키를 입력하세요', false); return; }
-  ui.setTestResult('확인 중…', true);
+async function testKeyHandler({ provider, apiKey, baseUrl }) {
+  if (!apiKey) { ui.setProviderResult(provider, 'API 키를 입력하세요', false); return; }
+  ui.setProviderResult(provider, '확인 중…', null);
   try {
-    const { count } = await testKey({ apiKey: form.apiKey, baseUrl: form.baseUrl });
-    ui.setTestResult(`연결 성공 · 사용 가능한 모델 ${count}개`, true);
+    const { count } = await testKey({ provider, apiKey, baseUrl });
+    ui.setProviderResult(provider, `연결 성공 · 사용 가능한 모델 ${count}개`, true);
   } catch (e) {
-    ui.setTestResult(e.message || '연결 실패', false);
+    ui.setProviderResult(provider, e.message || `${providerName(provider)} 연결 실패`, false);
   }
 }
 

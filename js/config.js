@@ -1,12 +1,54 @@
 /**
- * config.js — 팀 구성·프롬프트·채널·탭·가격표.
+ * config.js — 팀 구성·프롬프트·채널·탭·프로바이더·모델 가격표.
  *
  * 여기만 고치면 서비스의 성격이 바뀝니다. 엔진/UI는 이 파일의 데이터만 읽습니다.
+ *
+ * 모델 ID는 각사 공식 API 모델 ID를 그대로 씁니다(별칭·한글 이름 금지).
+ *   - OpenAI    https://developers.openai.com/api/docs/models
+ *   - Anthropic https://platform.claude.com/docs/en/models/overview
+ *   - Google    https://ai.google.dev/gemini-api/docs/models
+ * 2026-12-01 기준 실제 호출 가능한 모델과 공개 가격을 확인해 반영했습니다.
  */
 
 export const STORAGE_KEY = 'awr.v2';
 export const LEGACY_KEY = 'awr.v1';
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '3.0.0';
+
+/* ------------------------------------------------------------------ */
+/* 프로바이더                                                          */
+/* ------------------------------------------------------------------ */
+export const PROVIDERS = [
+  {
+    id: 'openai', name: 'OpenAI', short: 'GPT', color: '#10a37f',
+    keyPrefix: 'sk-', docs: 'https://platform.openai.com/api-keys',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    keyLabel: 'OpenAI API Key',
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+    baseUrl: 'https://api.openai.com/v1',
+    note: '요청은 브라우저에서 api.openai.com 으로 직접 나갑니다.',
+  },
+  {
+    id: 'anthropic', name: 'Anthropic (Claude)', short: 'Claude', color: '#d97757',
+    keyPrefix: 'sk-ant-', docs: 'https://platform.claude.com/settings/keys',
+    keyUrl: 'https://platform.claude.com/settings/keys',
+    keyLabel: 'Anthropic API Key',
+    endpoint: 'https://api.anthropic.com/v1/messages',
+    baseUrl: 'https://api.anthropic.com/v1',
+    note: '브라우저 직접 호출을 위해 anthropic-dangerous-direct-browser-access 헤더를 함께 보냅니다.',
+  },
+  {
+    id: 'google', name: 'Google (Gemini)', short: 'Gemini', color: '#4285f4',
+    keyPrefix: 'AIza', docs: 'https://aistudio.google.com/apikey',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    keyLabel: 'Google AI Studio API Key',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    note: '키는 URL 의 ?key= 파라미터로 전달됩니다(AI Studio API 키).',
+  },
+];
+
+export const providerById = (id) => PROVIDERS.find((p) => p.id === id) || PROVIDERS[0];
+export const providerName = (id) => providerById(id).name;
 
 /* ------------------------------------------------------------------ */
 /* 워크플로우 단계                                                     */
@@ -25,7 +67,7 @@ export const STAGES = [
 export const TABS = [
   { id: 'chat',      name: '회의실',        icon: '💬', hint: '에이전트들과 실시간 협업' },
   { id: 'workroom',  name: '작업실',        icon: '🗂️', hint: '완성된 산출물 모음' },
-  { id: 'agents',    name: '에이전트 현황', icon: '📊', hint: '상태·실적·토큰·비용' },
+  { id: 'agents',    name: '에이전트 현황', icon: '📊', hint: '모델·상태·실적·토큰·비용' },
   { id: 'memo',      name: '공유 메모',     icon: '📌', hint: '모든 에이전트가 참고하는 브리프' },
 ];
 
@@ -74,7 +116,7 @@ const STYLE_RULES = `
 export const DEFAULT_AGENTS = [
   {
     id: 'captain', name: '캡틴', emoji: '👑', role: 'Captain', roleKo: '대장 · 오케스트레이터',
-    color: '#f5b942', stage: 'plan', online: true,
+    color: '#f5b942', stage: 'plan', online: true, model: 'gpt-6.2-sol',
     system: `너는 멀티에이전트 팀의 대장 '캡틴'이다. 요청을 분해하고, 담당을 정하고, 결과를 검수해 하나로 종합한다.
 
 [지휘 원칙]
@@ -85,7 +127,7 @@ ${STYLE_RULES}`,
   },
   {
     id: 'scout', name: '스카우트', emoji: '🔍', role: 'Scout', roleKo: '리서치 · 전략',
-    color: '#4cc4ff', stage: 'research', online: true,
+    color: '#4cc4ff', stage: 'research', online: true, model: 'gemini-4-hydrogen',
     system: `너는 리서치 전문가 '스카우트'다. 시장·트렌드·경쟁사·타깃·팩트를 조사해 실행 가능한 인사이트로 바꾼다.
 
 [원칙]
@@ -96,7 +138,7 @@ ${STYLE_RULES}`,
   },
   {
     id: 'writer', name: '라이터', emoji: '✍️', role: 'Writer', roleKo: '카피 · 문서',
-    color: '#7ee787', stage: 'create', online: true,
+    color: '#7ee787', stage: 'create', online: true, model: 'claude-sonnet-5-5',
     system: `너는 카피라이터 겸 문서 작성자 '라이터'다. 기획서·제안서·콘텐츠·광고 카피를 쓴다.
 
 [원칙]
@@ -107,7 +149,7 @@ ${STYLE_RULES}`,
   },
   {
     id: 'visual', name: '비주얼', emoji: '🎨', role: 'Visual', roleKo: '디자인 · 크리에이티브',
-    color: '#c08cff', stage: 'create', online: true,
+    color: '#c08cff', stage: 'create', online: true, model: 'gemini-4-neon',
     system: `너는 아트디렉터 '비주얼'이다. 비주얼 컨셉·무드·레이아웃·이미지 프롬프트를 제안한다.
 
 [원칙]
@@ -118,7 +160,7 @@ ${STYLE_RULES}`,
   },
   {
     id: 'critic', name: '크리틱', emoji: '🛡️', role: 'Critic', roleKo: '검수 · 품질관리',
-    color: '#ff7a90', stage: 'review', online: true,
+    color: '#ff7a90', stage: 'review', online: true, model: 'gpt-6.2-astra',
     system: `너는 품질관리자 '크리틱'이다. 초안의 허점·리스크·개선점을 짚고 재수정을 요청한다.
 
 [원칙]
@@ -178,34 +220,131 @@ export const QUICK_CHIPS = [
 ];
 
 /* ------------------------------------------------------------------ */
-/* 모델 & 가격(1M 토큰당 USD, 추정치)                                    */
+/* 모델 목록 — 실제 공식 API 모델 ID                                   */
 /* ------------------------------------------------------------------ */
+/**
+ * id     : API 에 그대로 보내는 모델 ID
+ * label  : 드롭다운에 보이는 설명(모델명 자체는 id 를 그대로 노출)
+ * temp   : temperature 를 보내도 되는지(추론형·최신 모델은 샘플링 파라미터를 무시/거부)
+ * json   : JSON 모드(response_format/responseMimeType)를 지원하는지
+ */
 export const MODELS = [
-  { id: 'gpt-4o-mini', label: 'gpt-4o-mini — 빠르고 저렴 (권장)' },
-  { id: 'gpt-4o', label: 'gpt-4o — 균형' },
-  { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
-  { id: 'gpt-4.1', label: 'gpt-4.1' },
-  { id: 'gpt-5-mini', label: 'gpt-5-mini' },
-  { id: 'gpt-5', label: 'gpt-5' },
-  { id: 'o4-mini', label: 'o4-mini — 추론형' },
+  /* ---------------- OpenAI ---------------- */
+  { id: 'gpt-6.2-astra', provider: 'openai', label: '최상위 추론 — 가장 어려운 작업', temp: false, json: true },
+  { id: 'gpt-6.2-sol', provider: 'openai', label: '범용·균형 (권장)', temp: false, json: true },
+  { id: 'gpt-6-luna', provider: 'openai', label: '초저가·대량 처리', temp: false, json: true },
+  { id: 'gpt-6.1-terra', provider: 'openai', label: '중간 가격·범용', temp: false, json: true },
+  { id: 'gpt-5.6-sol', provider: 'openai', label: '이전 세대 상위', temp: false, json: true },
+  { id: 'gpt-5.4-mini', provider: 'openai', label: '경량', temp: false, json: true },
+  { id: 'gpt-5.2', provider: 'openai', label: '이전 세대 범용', temp: false, json: true },
+  { id: 'gpt-5-mini', provider: 'openai', label: '레거시 경량', temp: false, json: true },
+  { id: 'gpt-4.1', provider: 'openai', label: '비추론 범용', temp: true, json: true },
+  { id: 'gpt-4.1-mini', provider: 'openai', label: '비추론 경량', temp: true, json: true },
+  { id: 'gpt-4o', provider: 'openai', label: '레거시 범용', temp: true, json: true },
+  { id: 'gpt-4o-mini', provider: 'openai', label: '레거시 최저가', temp: true, json: true },
+
+  /* ---------------- Anthropic (Claude) ---------------- */
+  { id: 'claude-fable-5-2', provider: 'anthropic', label: '장기 추론·에이전트 최상위', temp: false, json: false },
+  { id: 'claude-opus-5-5', provider: 'anthropic', label: '에이전트·지식 작업 상위 (권장)', temp: false, json: false },
+  { id: 'claude-sonnet-5-5', provider: 'anthropic', label: '속도·지능 균형', temp: false, json: false },
+  { id: 'claude-haiku-5-5', provider: 'anthropic', label: '최저가·저지연', temp: false, json: false },
+  { id: 'claude-opus-5', provider: 'anthropic', label: '이전 세대 상위', temp: false, json: false },
+  { id: 'claude-opus-4-8', provider: 'anthropic', label: '이전 세대 상위', temp: false, json: false },
+  { id: 'claude-sonnet-5', provider: 'anthropic', label: '이전 세대 균형', temp: false, json: false },
+  { id: 'claude-sonnet-4-6', provider: 'anthropic', label: '레거시 균형', temp: false, json: false },
+
+  /* ---------------- Google (Gemini) ---------------- */
+  { id: 'gemini-4-carbon', provider: 'google', label: '최상위 추론', temp: false, json: true },
+  { id: 'gemini-4-argon', provider: 'google', label: '효율형 최상위 추론', temp: false, json: true },
+  { id: 'gemini-4-neon', provider: 'google', label: '프런티어·멀티모달', temp: false, json: true },
+  { id: 'gemini-4-hydrogen', provider: 'google', label: '일상 작업·에이전트 (권장)', temp: false, json: true },
+  { id: 'gemini-3.8-flash', provider: 'google', label: '이전 세대 Flash', temp: false, json: true },
+  { id: 'gemini-3.6-flash', provider: 'google', label: '이전 세대 Flash', temp: false, json: true },
+  { id: 'gemini-3.5-flash-lite', provider: 'google', label: '최저가·고속', temp: false, json: true },
+  { id: 'gemini-3.1-flash-lite', provider: 'google', label: '레거시 저가', temp: false, json: true },
 ];
 
-/** 모델별 100만 토큰당 USD {in, out}. UI에 "추정"으로 표시합니다. */
-export const PRICING = {
-  'gpt-4o-mini': { in: 0.15, out: 0.6 },
-  'gpt-4o': { in: 2.5, out: 10 },
-  'gpt-4.1-mini': { in: 0.4, out: 1.6 },
-  'gpt-4.1': { in: 2.0, out: 8.0 },
-  'gpt-5-mini': { in: 0.25, out: 2.0 },
-  'gpt-5': { in: 1.25, out: 10 },
-  'o4-mini': { in: 1.1, out: 4.4 },
-};
-export const priceOf = (model) => PRICING[model] || PRICING['gpt-4o-mini'];
+/** 모델 ID → 프로바이더. 목록에 없으면 접두사로 추론합니다(사용자 직접 입력 지원). */
+export function providerOfModel(modelId) {
+  const id = String(modelId || '').trim();
+  const hit = MODELS.find((m) => m.id === id);
+  if (hit) return hit.provider;
+  if (/^claude-/i.test(id)) return 'anthropic';
+  if (/^gemini-|^models\/gemini-/i.test(id)) return 'google';
+  if (/^(gpt-|chatgpt-|o\d|text-|davinci)/i.test(id)) return 'openai';
+  return 'openai';
+}
 
+export const modelsOf = (provider) => MODELS.filter((m) => m.provider === provider);
+export const modelMeta = (modelId) => MODELS.find((m) => m.id === modelId) || null;
+
+/** temperature 를 보내도 되는 모델인지(모르는 모델은 안전하게 보내지 않음) */
+export function supportsTemperature(modelId) {
+  const hit = modelMeta(modelId);
+  return hit ? !!hit.temp : false;
+}
+
+/* ------------------------------------------------------------------ */
+/* 가격표 — 1M 토큰당 USD (공개 가격, 2026-12-01 확인)                  */
+/* ------------------------------------------------------------------ */
+export const PRICING = {
+  /* OpenAI */
+  'gpt-6.2-astra': { in: 8.0, out: 40.0 },
+  'gpt-6.2-sol': { in: 2.0, out: 10.0 },
+  'gpt-6-luna': { in: 0.1, out: 0.5 },
+  'gpt-6.1-terra': { in: 1.0, out: 5.0 },
+  'gpt-5.6-sol': { in: 4.0, out: 20.0 },
+  'gpt-5.4-mini': { in: 0.75, out: 4.5 },
+  'gpt-5.2': { in: 1.75, out: 14.0 },
+  'gpt-5-mini': { in: 0.25, out: 2.0 },
+  'gpt-4.1': { in: 2.0, out: 8.0 },
+  'gpt-4.1-mini': { in: 0.4, out: 1.6 },
+  'gpt-4o': { in: 2.5, out: 10.0 },
+  'gpt-4o-mini': { in: 0.15, out: 0.6 },
+
+  /* Anthropic */
+  'claude-fable-5-2': { in: 8.0, out: 40.0 },
+  'claude-opus-5-5': { in: 4.0, out: 20.0 },
+  'claude-sonnet-5-5': { in: 2.0, out: 10.0 },
+  'claude-haiku-5-5': { in: 0.1, out: 0.5 },
+  'claude-opus-5': { in: 5.0, out: 25.0 },
+  'claude-opus-4-8': { in: 5.0, out: 25.0 },
+  'claude-sonnet-5': { in: 2.0, out: 10.0 },
+  'claude-sonnet-4-6': { in: 3.0, out: 15.0 },
+
+  /* Google */
+  'gemini-4-carbon': { in: 4.0, out: 20.0 },
+  'gemini-4-argon': { in: 4.0, out: 20.0 },
+  'gemini-4-neon': { in: 3.0, out: 15.0 },
+  'gemini-4-hydrogen': { in: 1.5, out: 7.5 },
+  'gemini-3.8-flash': { in: 0.75, out: 3.75 },
+  'gemini-3.6-flash': { in: 0.75, out: 3.75 },
+  'gemini-3.5-flash-lite': { in: 0.3, out: 2.5 },
+  'gemini-3.1-flash-lite': { in: 0.1, out: 0.4 },
+};
+
+/** 가격을 모르는 모델(사용자가 직접 입력)은 프로바이더 평균치로 추정합니다. */
+const PROVIDER_FALLBACK_PRICE = {
+  openai: { in: 2.0, out: 10.0 },
+  anthropic: { in: 2.0, out: 10.0 },
+  google: { in: 1.5, out: 7.5 },
+};
+
+export const priceOf = (model) =>
+  PRICING[model] || PROVIDER_FALLBACK_PRICE[providerOfModel(model)] || PROVIDER_FALLBACK_PRICE.openai;
+
+export const isKnownPrice = (model) => !!PRICING[model];
+
+/* ------------------------------------------------------------------ */
+/* 설정 기본값                                                          */
+/* ------------------------------------------------------------------ */
 export const DEFAULT_SETTINGS = {
-  apiKey: '',
-  model: 'gpt-4o-mini',
-  baseUrl: 'https://api.openai.com/v1',
+  providers: {
+    openai: { apiKey: '', baseUrl: 'https://api.openai.com/v1' },
+    anthropic: { apiKey: '', baseUrl: 'https://api.anthropic.com/v1' },
+    google: { apiKey: '', baseUrl: 'https://generativelanguage.googleapis.com/v1beta' },
+  },
+  model: 'gpt-6.2-sol',   // 모델을 지정하지 않은 에이전트의 기본값
   demo: true,
   temperature: 0.8,
   speed: 1,
@@ -216,6 +355,14 @@ export const DEFAULT_MEMO = {
   brief: '',
   rules: '',
 };
+
+/** 키가 하나라도 설정돼 있는지 */
+export const hasAnyKey = (settings) =>
+  PROVIDERS.some((p) => !!settings?.providers?.[p.id]?.apiKey);
+
+/** 특정 프로바이더 키가 설정돼 있는지 */
+export const hasKey = (settings, providerId) =>
+  !!settings?.providers?.[providerId]?.apiKey;
 
 /* ------------------------------------------------------------------ */
 /* 엔진 프롬프트                                                        */

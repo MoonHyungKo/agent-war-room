@@ -8,6 +8,7 @@
 import { renderMarkdown, hexA } from './markdown.js';
 import {
   STAGES, TABS, SAMPLE_PROMPTS, PRESETS, MODELS, QUICK_CHIPS, MODE_INFO, priceOf,
+  PROVIDERS, DEFAULT_SETTINGS, providerById, providerOfModel, hasKey, hasAnyKey, modelMeta,
 } from './config.js';
 
 let h = {};
@@ -50,15 +51,18 @@ export function initUI(handlers) {
     input: $('#promptInput'), inputShell: $('#inputShell'), sendBtn: $('#sendBtn'), stopBtn: $('#stopBtn'),
     hintRight: $('#hintRight'),
     // settings
-    settingsModal: $('#settingsModal'), apiKeyInput: $('#apiKeyInput'), toggleKeyBtn: $('#toggleKeyBtn'),
-    modelSelect: $('#modelSelect'), demoToggle: $('#demoToggle'), baseUrlInput: $('#baseUrlInput'),
-    tempInput: $('#tempInput'), tempValue: $('#tempValue'), testKeyBtn: $('#testKeyBtn'),
-    testResult: $('#testResult'), saveSettingsBtn: $('#saveSettingsBtn'), resetAllBtn: $('#resetAllBtn'),
-    themeSeg: $('#themeSeg'),
+    settingsModal: $('#settingsModal'), demoToggle: $('#demoToggle'),
+    modelInput: $('#modelInput'), modelOptions: $('#modelOptions'),
+    tempInput: $('#tempInput'), tempValue: $('#tempValue'),
+    saveSettingsBtn: $('#saveSettingsBtn'), resetAllBtn: $('#resetAllBtn'),
+    themeSeg: $('#themeSeg'), settingsAgentList: $('#settingsAgentList'),
+    keyInputs: {}, baseInputs: {}, stateLabels: {}, testLabels: {},
     // agent
     agentModal: $('#agentModal'), agentModalTitle: $('#agentModalTitle'), agentEmoji: $('#agentEmoji'),
     agentName: $('#agentName'), agentRole: $('#agentRole'), agentColor: $('#agentColor'),
     agentStage: $('#agentStage'), agentSystem: $('#agentSystem'),
+    agentProvider: $('#agentProvider'), agentModelSelect: $('#agentModelSelect'),
+    agentCustomWrap: $('#agentCustomWrap'), agentModelInput: $('#agentModelInput'), agentModelHelp: $('#agentModelHelp'),
     saveAgentBtn: $('#saveAgentBtn'), deleteAgentBtn: $('#deleteAgentBtn'),
     // channel
     channelModal: $('#channelModal'), channelEmoji: $('#channelEmoji'), channelName: $('#channelName'),
@@ -77,18 +81,150 @@ export function initUI(handlers) {
   h.els = els;
   window.__ui = els;
 
-  bindStatic(els);
-  els.modelSelect.innerHTML = MODELS.map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
+  PROVIDERS.forEach((p) => {
+    els.keyInputs[p.id] = document.getElementById(`key_${p.id}`);
+    els.baseInputs[p.id] = document.getElementById(`base_${p.id}`);
+    els.stateLabels[p.id] = document.getElementById(`state_${p.id}`);
+    els.testLabels[p.id] = document.getElementById(`test_${p.id}`);
+  });
 
+  bindStatic(els);
+  fillModelOptions(els);
   return {
     els,
     renderAll, renderAgents, renderTabs, renderChannels, renderHeader, renderMessages, renderStages,
     renderMentionBar, renderComposerHints, renderMode, renderArtifacts, renderAgentStatus, renderMemo,
     setView, setBusy, appendMessage, updateStreaming, endStreaming, errorNotice,
     toast, openSettings, openAgentModal, closeAgentModal, openChannelModal, openArtifact,
-    focusInput, setDraft, clearDraft, scrollBottom, insertMention, confirmDelete, setTestResult,
-    setTheme,
+    focusInput, setDraft, clearDraft, scrollBottom, insertMention, confirmDelete, setProviderResult,
+    renderSettingsAgents, setTheme,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/** 모델 ID datalist — 드롭다운 선택 + 직접 입력을 동시에 지원 */
+function fillModelOptions(els) {
+  if (!els.modelOptions) return;
+  els.modelOptions.innerHTML = MODELS
+    .map((m) => `<option value="${m.id}">${esc(providerById(m.provider).name)} · ${esc(m.label)}</option>`)
+    .join('');
+}
+
+/** 설정 모달의 프로바이더별 키 상태 배지 */
+function paintProviderState(els, pid) {
+  const label = els.stateLabels?.[pid];
+  if (!label) return;
+  const val = (els.keyInputs?.[pid]?.value || '').trim();
+  label.textContent = val ? (val.length > 8 ? `키 …${val.slice(-4)}` : '키 있음') : '키 없음';
+  label.classList.toggle('on', !!val);
+}
+
+function paintAgentModelHelp(els, value, settings) {
+  if (!els.agentModelHelp) return;
+  const picked = (value || '').trim();
+  if (!picked) {
+    els.agentModelHelp.textContent = `비우면 기본 모델(${settings?.model || DEFAULT_SETTINGS.model})을 사용합니다.`;
+    return;
+  }
+  const provider = providerById(providerOfModel(picked));
+  const known = modelMeta(picked);
+  const price = priceOf(picked);
+  const keyNote = settings && !hasKey(settings, provider.id)
+    ? ` · ${provider.name} 키가 없어 실제로는 키가 있는 모델로 대체됩니다.`
+    : '';
+  els.agentModelHelp.textContent =
+    `${provider.name}${known ? ' · 목록에 있는 모델' : ' · 직접 입력한 커스텀 ID'}`
+    + ` · $${price.in}/${price.out} per 1M tokens(추정)${keyNote}`;
+}
+
+/** 프로바이더에 맞춰 담당 모델 select 를 다시 채웁니다. */
+function fillAgentModelSelect(els, provider, currentModel = '') {
+  const list = MODELS.filter((m) => m.provider === provider);
+  const known = list.some((m) => m.id === currentModel);
+  els.agentModelSelect.innerHTML = [
+    ...list.map((m) => `<option value="${m.id}">${m.id} — ${esc(m.label)}</option>`),
+    '<option value="__custom__">직접 입력 (목록에 없는 모델 ID)…</option>',
+  ].join('');
+
+  if (known) els.agentModelSelect.value = currentModel;
+  else if (currentModel) els.agentModelSelect.value = '__custom__';
+  else els.agentModelSelect.value = list[0]?.id || '__custom__';
+
+  const custom = els.agentModelSelect.value === '__custom__';
+  els.agentCustomWrap.hidden = !custom;
+  if (custom) els.agentModelInput.value = known ? '' : (currentModel || '');
+  paintAgentModelHelp(els, currentAgentModel(els), stateRef?.settings);
+}
+
+/** 폼의 현재 담당 모델(select + 커스텀 입력) */
+function currentAgentModel(els) {
+  const sel = els.agentModelSelect?.value || '';
+  if (sel === '__custom__') return (els.agentModelInput?.value || '').trim();
+  return sel;
+}
+
+/** 특정 프로바이더의 모델 <option> 목록 (+ 현재 커스텀 값 + 직접 입력) */
+function modelOptionsForProvider(provider, current = '') {
+  const list = MODELS.filter((m) => m.provider === provider);
+  const known = list.some((m) => m.id === current);
+  const extra = current && !known
+    ? `<option value="${esc(current)}" selected>${esc(current)} (커스텀)</option>`
+    : '';
+  return [
+    extra,
+    ...list.map((m) => `<option value="${m.id}"${m.id === current ? ' selected' : ''}>${m.id} — ${esc(m.label)}</option>`),
+    '<option value="__custom__">직접 입력…</option>',
+  ].join('');
+}
+
+function toggleRowCustom(row) {
+  const sel = row.querySelector('[data-field="model"]');
+  const box = row.querySelector('.sa-custom');
+  if (!sel || !box) return;
+  box.hidden = sel.value !== '__custom__';
+  if (!box.hidden) box.querySelector('input')?.focus();
+}
+
+/** 설정 모달의 에이전트별 이름·역할·프로바이더·모델 편집 행 */
+export function renderSettingsAgents(state) {
+  const wrap = h.els.settingsAgentList;
+  if (!wrap || !state) return;
+  wrap.innerHTML = state.agents.map((a) => {
+    const model = a.model || state.settings.model;
+    const provider = providerOfModel(model);
+    const custom = !MODELS.some((m) => m.id === model);
+    return `<div class="sa" data-agent-row="${a.id}">
+      <div class="sa-top">
+        <span class="sa-ava" style="background:${hexA(a.color, .16)};color:${a.color}">${a.emoji || '🤖'}</span>
+        <input class="sa-name" data-field="name" type="text" value="${esc(a.name)}" maxlength="12" aria-label="이름" />
+        <input class="sa-role" data-field="role" type="text" value="${esc(a.roleKo || a.role || '')}" maxlength="24" aria-label="역할" />
+      </div>
+      <div class="sa-bottom">
+        <select data-field="provider" aria-label="프로바이더">
+          ${PROVIDERS.map((p) => `<option value="${p.id}"${p.id === provider ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+        </select>
+        <select data-field="model" aria-label="모델">${modelOptionsForProvider(provider, model)}</select>
+      </div>
+      <div class="sa-custom" ${custom ? '' : 'hidden'}>
+        <input type="text" list="modelOptions" value="${custom ? esc(model) : ''}" placeholder="정확한 모델 ID" aria-label="커스텀 모델 ID" />
+      </div>
+    </div>`;
+  }).join('');
+}
+
+/** 설정 모달의 에이전트 행 → 저장할 값 */
+function readSettingsAgents() {
+  const wrap = h.els.settingsAgentList;
+  if (!wrap) return [];
+  return [...wrap.querySelectorAll('[data-agent-row]')].map((row) => {
+    const id = row.dataset.agentRow;
+    const name = row.querySelector('[data-field="name"]')?.value.trim() || '';
+    const roleKo = row.querySelector('[data-field="role"]')?.value.trim() || '';
+    const sel = row.querySelector('[data-field="model"]');
+    const custom = row.querySelector('.sa-custom input')?.value.trim() || '';
+    const model = sel?.value === '__custom__' ? custom : (sel?.value || '');
+    return { id, name, roleKo, model };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -130,13 +266,50 @@ function bindStatic(els) {
   els.saveMemoBtn.addEventListener('click', () => h.onSaveMemo?.({ brief: els.memoBrief.value, rules: els.memoRules.value }));
   els.saveChannelBtn.addEventListener('click', () => h.onSaveChannel?.(readChannelForm()));
 
-  els.testKeyBtn.addEventListener('click', () => h.onTestKey?.(readSettingsForm()));
   els.saveSettingsBtn.addEventListener('click', () => h.onSaveSettings?.(readSettingsForm()));
   els.resetAllBtn.addEventListener('click', () => h.onResetAll?.());
-  els.toggleKeyBtn.addEventListener('click', () => {
-    const on = els.apiKeyInput.type === 'password';
-    els.apiKeyInput.type = on ? 'text' : 'password';
-    els.toggleKeyBtn.textContent = on ? '숨기기' : '보기';
+
+  document.querySelectorAll('[data-reveal]').forEach((b) => b.addEventListener('click', () => {
+    const inp = els.keyInputs[b.dataset.reveal];
+    if (!inp) return;
+    const on = inp.type === 'password';
+    inp.type = on ? 'text' : 'password';
+    b.textContent = on ? '숨기기' : '보기';
+  }));
+  document.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', () => {
+    const pid = b.dataset.test;
+    h.onTestKey?.({
+      provider: pid,
+      apiKey: (els.keyInputs[pid]?.value || '').trim(),
+      baseUrl: (els.baseInputs[pid]?.value || '').trim(),
+    });
+  }));
+  PROVIDERS.forEach((p) => {
+    els.keyInputs[p.id]?.addEventListener('input', () => paintProviderState(els, p.id));
+  });
+  els.agentProvider.innerHTML = PROVIDERS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
+  els.agentProvider.addEventListener('change', () => {
+    fillAgentModelSelect(els, els.agentProvider.value, '');
+  });
+  els.agentModelSelect.addEventListener('change', () => {
+    const custom = els.agentModelSelect.value === '__custom__';
+    els.agentCustomWrap.hidden = !custom;
+    paintAgentModelHelp(els, currentAgentModel(els), stateRef?.settings);
+    if (custom) els.agentModelInput.focus();
+  });
+  els.agentModelInput?.addEventListener('input', () => paintAgentModelHelp(els, currentAgentModel(els), stateRef?.settings));
+
+  // 설정 모달 안의 에이전트별 프로바이더/모델 전환
+  els.settingsAgentList?.addEventListener('change', (e) => {
+    const row = e.target.closest('[data-agent-row]');
+    if (!row) return;
+    if (e.target.matches('[data-field="provider"]')) {
+      const modelSel = row.querySelector('[data-field="model"]');
+      modelSel.innerHTML = modelOptionsForProvider(e.target.value, '');
+      toggleRowCustom(row);
+    } else if (e.target.matches('[data-field="model"]')) {
+      toggleRowCustom(row);
+    }
   });
   els.tempInput.addEventListener('input', () => { els.tempValue.textContent = Number(els.tempInput.value).toFixed(1); });
   els.themeSeg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onThemeToggle?.(b.dataset.theme)));
@@ -272,11 +445,19 @@ export function renderHeader(state) {
 }
 
 export function renderMode(settings) {
-  const demo = settings.demo || !settings.apiKey;
+  const connected = PROVIDERS.filter((p) => hasKey(settings, p.id));
+  const demo = settings.demo || !connected.length;
   h.els.modePill.classList.toggle('live', !demo);
   h.els.modeLabel.textContent = demo ? '데모 모드' : settings.model;
+  h.els.modePill.title = demo
+    ? '설정에서 API 키를 연결하거나 데모 모드를 전환합니다'
+    : `${connected.map((p) => p.name).join(' · ')} 연결됨 · 기본 모델 ${settings.model}`;
   const note = document.getElementById('sideFootNote');
-  if (note) note.textContent = demo ? '데모 모드 · API 키 없이 체험 중' : `OpenAI 연결됨 · ${settings.model}`;
+  if (note) {
+    note.textContent = demo
+      ? '데모 모드 · API 키 없이 체험 중'
+      : `${connected.map((p) => p.short).join(' · ')} 연결됨 · 기본 ${settings.model}`;
+  }
 }
 
 function renderSuggestions() {
@@ -290,8 +471,9 @@ function renderSuggestions() {
 }
 
 export function renderComposerHints(state) {
-  const demo = state.settings.demo || !state.settings.apiKey;
-  h.els.hintRight.textContent = demo ? 'DEMO · 실제 API 없이 시뮬레이션' : `MODEL · ${state.settings.model}`;
+  const demo = state.settings.demo || !hasAnyKey(state.settings);
+  const model = state.settings.model;
+  h.els.hintRight.textContent = demo ? 'DEMO · 실제 API 없이 시뮬레이션' : `${providerById(providerOfModel(model)).short} · ${model}`;
 }
 
 /* ---------------- 메시지 ---------------- */
@@ -351,6 +533,9 @@ function buildMessage(m) {
     const a = agentsRef.find((x) => x.id === m.agentId) || { name: '에이전트', roleKo: '', color: '#8b8b96', emoji: '🤖' };
     const isFinal = m.kind === 'final';
     const isPlan = m.kind === 'plan';
+    // 이 메시지가 실제로 호출한 모델 (저장된 값 → 에이전트 배정 → 기본 모델)
+    const model = m.model || (a.model || '');
+    const provider = model ? providerById(providerOfModel(model)) : null;
     node = el('div', `msg agent ${a.id === 'captain' ? 'mgr' : ''} ${isFinal ? 'final' : ''}`);
     node.innerHTML = `
       <div class="msg-avatar ${a.id === 'captain' ? 'captain' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .32)};color:${a.color}">${a.emoji || '🤖'}</div>
@@ -358,6 +543,7 @@ function buildMessage(m) {
         <div class="msg-head">
           <span class="msg-name">${esc(a.name)}</span>
           <span class="role-tag" style="color:${a.color}">${esc(a.roleKo || a.role || '')}</span>
+          ${model ? `<span class="model-tag" title="${esc(provider ? provider.name : '')}"><i style="background:${provider ? provider.color : '#8b8b96'}"></i>${esc(model)}</span>` : ''}
           ${isFinal ? '<span class="msg-flag">최종 결과물</span>' : ''}
           ${isPlan ? '<span class="msg-flag" style="background:rgba(124,108,255,.16);color:#8e81ff">계획</span>' : ''}
           <span class="msg-time">${time(m.ts)}</span>
@@ -394,31 +580,43 @@ export function appendMessage(m, { streaming = false } = {}) {
 }
 
 let streamingRaf = 0;
-let streamingText = '';
+const pendingRender = new Map();
+
+/**
+ * 스트리밍 텍스트 반영.
+ * RAF 콜백이 "그 시점의 currentNode" 를 읽으면, 응답이 빠를 때(SSE 버스트)
+ * 다음 에이전트 말풍선에 이전 텍스트가 들어가는 문제가 생깁니다.
+ * 그래서 **노드와 텍스트를 세트로** 모아 두고 한 프레임에 모두 반영합니다.
+ */
 export function updateStreaming(text) {
   if (!currentNode) return;
-  streamingText = text;
+  pendingRender.set(currentNode, text);
   if (streamingRaf) return;
   streamingRaf = requestAnimationFrame(() => {
     streamingRaf = 0;
-    if (!currentNode) return;
-    currentNode.innerHTML = renderMarkdown(streamingText, { agents: agentsRef });
+    pendingRender.forEach((t, node) => {
+      if (node && node.isConnected) node.innerHTML = renderMarkdown(t, { agents: agentsRef });
+    });
+    pendingRender.clear();
     scrollBottom();
   });
 }
 
 export function endStreaming(m) {
-  if (!currentNode) return;
-  const node = nodeMap.get(m.id) || currentNode.closest('.msg');
-  if (node) {
+  const node = nodeMap.get(m.id) || currentNode?.closest('.msg');
+  if (!node) { currentNode = null; return; }
+  const body = node.querySelector('.msg-body');
+  if (body) {
     if (!String(m.text || '').trim()) {
-      const body = node.querySelector('.msg-body');
-      if (body) body.innerHTML = '<span style="color:var(--muted)">응답을 받지 못했습니다.</span>';
+      body.innerHTML = '<span style="color:var(--muted)">응답을 받지 못했습니다.</span>';
+    } else {
+      // 프레임 타이밍과 무관하게 최종 텍스트를 확정합니다.
+      body.innerHTML = renderMarkdown(m.text, { agents: agentsRef });
     }
-    if (m.kind === 'final') {
-      const main = node.querySelector('.msg-main');
-      if (main && !main.querySelector('.msg-actions')) main.insertAdjacentHTML('beforeend', actionBar(m));
-    }
+  }
+  if (m.kind === 'final') {
+    const main = node.querySelector('.msg-main');
+    if (main && !main.querySelector('.msg-actions')) main.insertAdjacentHTML('beforeend', actionBar(m));
   }
   currentNode = null;
   scrollBottom();
@@ -468,9 +666,10 @@ export function renderStages(ch) {
     h.els.planSteps.innerHTML = plan.map((p) => {
       const a = agentsRef.find((x) => x.id === p.agentId) || { name: p.agentId, emoji: '🤖', color: '#8b8b96' };
       const stat = p.status === 'done' ? '완료' : p.status === 'active' ? '진행' : '대기';
+      const model = p.model || a.model || stateRef?.settings?.model || '';
       return `<div class="plan-item ${p.status || ''}">
         <span class="pi-ava" style="background:${hexA(a.color, .18)};color:${a.color}">${a.emoji || '🤖'}</span>
-        <span><span class="pi-b">${esc(a.name)}</span><br />${esc(p.task || '')}</span>
+        <span><span class="pi-b">${esc(a.name)}</span><br />${esc(p.task || '')}${model ? `<br /><span class="pi-model">${esc(model)}</span>` : ''}</span>
         <span class="pi-status">${stat}</span>
       </div>`;
     }).join('');
@@ -573,24 +772,46 @@ export function openArtifact(art) {
   h.els.artifactModal.hidden = false;
 }
 
+/** 에이전트 현황 카드의 모델 바로 변경 select */
+function modelSwitchOptions(current) {
+  const groups = PROVIDERS.map((p) => {
+    const opts = MODELS.filter((m) => m.provider === p.id)
+      .map((m) => `<option value="${m.id}"${m.id === current ? ' selected' : ''}>${m.id}</option>`)
+      .join('');
+    return `<optgroup label="${esc(p.name)}">${opts}</optgroup>`;
+  }).join('');
+  const extra = current && !MODELS.some((m) => m.id === current)
+    ? `<option value="${esc(current)}" selected>${esc(current)} (커스텀)</option>`
+    : '';
+  return `${extra}${groups}<option value="__custom__">직접 입력…</option>`;
+}
+
 /* ---------------- 에이전트 현황 ---------------- */
 export function renderAgentStatus(state) {
   if (!state) return;
   const ch = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
   const u = ch?.usage || { calls: 0, in: 0, out: 0, byAgent: {} };
-  const price = priceOf(state.settings.model);
-  const cost = (u.in / 1e6) * price.in + (u.out / 1e6) * price.out;
 
-  h.els.usageSub.textContent = `${ch?.emoji || ''} ${ch?.name || ''} 채널 · ${state.settings.model} 기준 (추정)`;
+  // 에이전트별 실제 모델(사용 기록에 남은 모델 → 배정 모델 → 기본 모델)
+  const rows = state.agents.map((a) => {
+    const au = u.byAgent?.[a.id] || { calls: 0, in: 0, out: 0 };
+    const model = au.model || a.model || state.settings.model;
+    const price = priceOf(model);
+    const cost = (au.in / 1e6) * price.in + (au.out / 1e6) * price.out;
+    return { a, au, model, price, cost, provider: providerById(providerOfModel(model)) };
+  });
+  const totalCost = rows.reduce((s, r) => s + r.cost, 0);
+  const modelsUsed = [...new Set(rows.map((r) => r.model))];
+
+  h.els.usageSub.textContent = `${ch?.emoji || ''} ${ch?.name || ''} 채널 · 모델별 단가 적용 (${modelsUsed.length}개 모델)`;
   h.els.usageStrip.innerHTML = `
     <div class="us"><div class="us-k">호출</div><div class="us-v">${u.calls || 0}</div><div class="us-s">LLM 요청 수</div></div>
     <div class="us"><div class="us-k">입력 토큰</div><div class="us-v">${nfmt(u.in)}</div><div class="us-s">프롬프트 + 맥락</div></div>
     <div class="us"><div class="us-k">출력 토큰</div><div class="us-v">${nfmt(u.out)}</div><div class="us-s">에이전트 답변</div></div>
-    <div class="us"><div class="us-k">추정 비용</div><div class="us-v">${usd(cost)}</div><div class="us-s">${state.settings.model}</div></div>`;
+    <div class="us"><div class="us-k">추정 비용</div><div class="us-v">${usd(totalCost)}</div><div class="us-s">모델별 합산</div></div>`;
 
   const totalCalls = Math.max(1, u.calls || 1);
-  h.els.agentCards.innerHTML = state.agents.map((a) => {
-    const au = u.byAgent?.[a.id] || { calls: 0, in: 0, out: 0 };
+  h.els.agentCards.innerHTML = rows.map(({ a, au, model, cost, provider }) => {
     const msgs = (ch?.messages || []).filter((m) => m.agentId === a.id && m.text);
     const mentions = (ch?.messages || []).filter((m) => m.role === 'agent' && m.agentId !== a.id && String(m.text).includes(`@${a.name}`)).length;
     const last = msgs.length ? Math.max(...msgs.map((m) => m.ts || 0)) : 0;
@@ -600,6 +821,11 @@ export function renderAgentStatus(state) {
         <span class="agc-ava" style="background:${hexA(a.color, .16)};color:${a.color}">${a.emoji || '🤖'}</span>
         <span><span class="agc-name">${esc(a.name)}${a.id === 'captain' ? '<span class="tag-captain">Lead</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role)}</span></span>
         <span class="agc-state ${a._busy ? 'working' : ''}">${a._busy ? '작업 중' : '대기'}</span>
+      </div>
+      <div class="agc-model" title="모델을 바로 바꿀 수 있습니다">
+        <i style="background:${provider.color}"></i>
+        <select data-switch="${a.id}" data-current="${esc(model)}" aria-label="${esc(a.name)} 담당 모델">${modelSwitchOptions(model)}</select>
+        <span class="agc-prov">${esc(provider.short)}</span>
       </div>
       <div class="agc-stats">
         <div class="agc-stat"><b>${au.calls || 0}</b><span>호출</span></div>
@@ -612,14 +838,30 @@ export function renderAgentStatus(state) {
         <span>${last ? time(last) : '—'}</span>
       </div>
       <div class="agc-foot">
-        <span>추정 ${usd((au.in / 1e6) * price.in + (au.out / 1e6) * price.out)}</span>
-        <button class="btn-ghost xs" data-mention="${esc(a.name)}">지목하기</button>
+        <span>추정 ${usd(cost)}</span>
+        <span class="agc-foot-acts">
+          <button class="btn-ghost xs" data-editagent="${a.id}">모델 변경</button>
+          <button class="btn-ghost xs" data-mention="${esc(a.name)}">지목하기</button>
+        </span>
       </div>
     </div>`;
   }).join('');
 
   h.els.agentCards.querySelectorAll('[data-mention]').forEach((b) => {
     b.addEventListener('click', () => { h.onGoChat?.(); insertMention(b.dataset.mention); });
+  });
+  h.els.agentCards.querySelectorAll('[data-editagent]').forEach((b) => {
+    b.addEventListener('click', () => h.onEditAgentClick?.(b.dataset.editagent));
+  });
+  h.els.agentCards.querySelectorAll('[data-switch]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      if (sel.value === '__custom__') {
+        sel.value = sel.dataset.current;
+        h.onEditAgentClick?.(sel.dataset.switch);
+        return;
+      }
+      h.onQuickModel?.(sel.dataset.switch, sel.value);
+    });
   });
 }
 
@@ -753,29 +995,42 @@ function openModal(id) { document.getElementById(id).hidden = false; }
 function closeModal(id) { document.getElementById(id).hidden = true; }
 
 export function openSettings(settings) {
-  h.els.apiKeyInput.value = settings.apiKey || '';
-  h.els.apiKeyInput.type = 'password';
-  h.els.toggleKeyBtn.textContent = '보기';
-  h.els.modelSelect.value = settings.model || 'gpt-4o-mini';
+  PROVIDERS.forEach((p) => {
+    const cfg = settings.providers?.[p.id] || {};
+    const key = h.els.keyInputs[p.id];
+    const base = h.els.baseInputs[p.id];
+    if (key) { key.value = cfg.apiKey || ''; key.type = 'password'; }
+    if (base) base.value = cfg.baseUrl || DEFAULT_SETTINGS.providers[p.id].baseUrl;
+    const reveal = document.querySelector(`[data-reveal="${p.id}"]`);
+    if (reveal) reveal.textContent = '보기';
+    paintProviderState(h.els, p.id);
+    paintTestResult(h.els, p.id, '', '');
+  });
+  h.els.modelInput.value = settings.model || DEFAULT_SETTINGS.model;
+  renderSettingsAgents(stateRef);
   h.els.demoToggle.checked = !!settings.demo;
-  h.els.baseUrlInput.value = settings.baseUrl || '';
   h.els.tempInput.value = settings.temperature ?? 0.8;
   h.els.tempValue.textContent = Number(settings.temperature ?? 0.8).toFixed(1);
-  h.els.testResult.textContent = '';
-  h.els.testResult.className = 'test-result';
   h.els.themeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.theme === (settings.theme || 'dark')));
   openModal('settingsModal');
 }
 
 function readSettingsForm() {
   const theme = h.els.themeSeg.querySelector('button.on')?.dataset.theme || 'dark';
+  const providers = {};
+  PROVIDERS.forEach((p) => {
+    providers[p.id] = {
+      apiKey: (h.els.keyInputs[p.id]?.value || '').trim(),
+      baseUrl: (h.els.baseInputs[p.id]?.value || '').trim() || DEFAULT_SETTINGS.providers[p.id].baseUrl,
+    };
+  });
   return {
-    apiKey: h.els.apiKeyInput.value.trim(),
-    model: h.els.modelSelect.value,
+    providers,
+    model: h.els.modelInput.value.trim() || DEFAULT_SETTINGS.model,
     demo: h.els.demoToggle.checked,
-    baseUrl: h.els.baseUrlInput.value.trim() || 'https://api.openai.com/v1',
     temperature: Number(h.els.tempInput.value),
     theme,
+    agents: readSettingsAgents(),
   };
 }
 
@@ -789,6 +1044,10 @@ export function openAgentModal(agent) {
   h.els.agentStage.innerHTML = STAGES.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
   h.els.agentStage.value = agent?.stage || 'create';
   h.els.agentSystem.value = agent?.system || '';
+  // 새 에이전트는 설정의 기본 모델을 미리 골라 둡니다(불필요한 과금 방지).
+  const initialModel = agent?.model || stateRef?.settings?.model || DEFAULT_SETTINGS.model;
+  h.els.agentProvider.value = providerOfModel(initialModel);
+  fillAgentModelSelect(h.els, h.els.agentProvider.value, initialModel);
   h.els.deleteAgentBtn.hidden = !isEdit || agent?.id === 'captain';
   h.els.agentModal.dataset.editing = agent?.id || '';
   openModal('agentModal');
@@ -807,6 +1066,7 @@ function readAgentForm() {
     color: h.els.agentColor.value,
     stage: h.els.agentStage.value || 'create',
     system: h.els.agentSystem.value.trim(),
+    model: currentAgentModel(h.els),
   };
 }
 
@@ -826,10 +1086,15 @@ function readChannelForm() {
   };
 }
 
-export function setTestResult(text, ok) {
-  h.els.testResult.textContent = text;
-  h.els.testResult.className = `test-result ${ok ? 'ok' : 'err'}`;
+function paintTestResult(els, pid, text, ok) {
+  const node = els.testLabels?.[pid];
+  if (!node) return;
+  node.textContent = text;
+  node.className = `test-result ${ok === true ? 'ok' : ok === false ? 'err' : ''}`.trim();
 }
+
+/** 특정 프로바이더의 연결 테스트 결과 표시 */
+export function setProviderResult(pid, text, ok) { paintTestResult(h.els, pid, text, ok); }
 
 export function confirmDelete(name) {
   return window.confirm(`'${name}' 에이전트를 삭제할까요?\n대화 기록은 그대로 남습니다.`);
