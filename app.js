@@ -13,7 +13,7 @@ import { initUI } from './js/ui.js';
 import { runLive } from './js/engine.js';
 import { runDemo } from './js/demo.js';
 import { testKey } from './js/llm.js';
-import { STAGES, MODE_INFO, hasAnyKey, providerName } from './js/config.js';
+import { STAGES, MODE_INFO, hasAnyKey, providerName, isLeadId } from './js/config.js';
 
 const state = load();
 if (!state.view) state.view = 'chat';
@@ -388,7 +388,7 @@ function quickSwitchModel(id, model) {
 function deleteAgent() {  const id = ui.els.agentModal.dataset.editing;
   const a = state.agents.find((x) => x.id === id);
   if (!a) return;
-  if (a.id === 'captain') { ui.toast('캡틴은 삭제할 수 없습니다'); return; }
+  if (isLeadId(a.id)) { ui.toast(`${a.name}은(는) 대장이라 삭제할 수 없습니다`); return; }
   if (!ui.confirmDelete(a.name)) return;
   state.agents = state.agents.filter((x) => x.id !== id);
   save(state);
@@ -408,13 +408,14 @@ function saveSettings(form) {
   state.settings.temperature = form.temperature;
   state.settings.theme = form.theme;
 
-  // 설정 모달에서 바로 고친 에이전트 이름·역할·모델
+  // 설정 모달에서 바로 고친 에이전트 이름·역할·모델·임무(system)
   (form.agents || []).forEach((row) => {
     const a = state.agents.find((x) => x.id === row.id);
     if (!a) return;
     if (row.name) a.name = row.name;
     if (row.roleKo) a.roleKo = row.roleKo;
     if (row.model) a.model = row.model;
+    if (typeof row.system === 'string') a.system = row.system;
   });
 
   if (!hadKey && hasAnyKey(state.settings) && form.demo) {

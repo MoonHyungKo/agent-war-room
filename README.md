@@ -1,15 +1,18 @@
-# Agent War Room — 멀티에이전트 메신저 (v3.0)
+# Agent War Room — 멀티에이전트 메신저 (v3.1)
 
-AI 에이전트 5명(대장 1 + 전문 4)을 한 채팅방에 모아, 대장이 일을 쪼개 지시하고
+AI 에이전트 8명(대장 1 + 전문 7)을 한 채팅방에 모아, 대장 **클로드**가 일을 쪼개 지시하고
 팀원끼리 `@멘션`으로 피드백하며 **최종 결과물을 자동으로 만들어 작업실에 쌓는** 웹앱입니다.
 
+- **기본 팀 8명**: 👑 클로드(대장) · ⚡ 챗지피티 · ✨ 제미나이 · 💙 베프 · 🌙 루나 · 🎨 뮤즈 · 🔑 키링 · 🛡️ 부이
+- **이름·역할·임무는 언제든 교체**: 설정 또는 에이전트 편집 창에서 이름, 역할(한 줄 소개),
+  **임무(시스템 프롬프트)** 를 바로 고치고 저장하면 다음 답변부터 새 임무로 일합니다.
 - **3개 프로바이더 BYOK**: OpenAI · Anthropic(Claude) · Google(Gemini) 키를 각각 넣고 연결 테스트
 - **에이전트별 모델 배정**: 한 팀 안에서 GPT · Claude · Gemini 를 섞어 쓸 수 있고,
-  에이전트마다 **실제 공식 모델 ID**(`gpt-6.2-sol`, `claude-sonnet-5-5`, `gemini-4-hydrogen` …)를
+  에이전트마다 **실제 공식 모델 ID**(`gpt-6.2-sol`, `claude-opus-5-5`, `gemini-4-hydrogen` …)를
   드롭다운으로 바로 바꿀 수 있습니다. 목록에 없는 신규 모델은 **직접 입력(커스텀 ID)** 으로 추가.
 - 채널(방) 3종: 🏛️ **대회의실**(브레인스토밍) · 🎯 **지휘실**(지휘·배분·검수) · ☕ **라운지**(자유 대화)
 - 탭 4종: **회의실**(채팅) · **작업실**(산출물) · **에이전트 현황**(모델·상태·토큰·비용) · **공유 메모**(브리프)
-- 하단 원터치 `@멘션` 칩, `@` 자동완성, 실시간 타이핑/워크플로우 스테퍼
+- 하단 원터치 `@멘션` 칩(8명 모두 표시·가로 스크롤), `@` 자동완성, 실시간 타이핑/워크플로우 스테퍼
 - **데모 모드**(키 없이 즉시 체험) + **실연동**(각사 SSE 스트리밍)
 - 다크/라이트 테마, PC/모바일 반응형, PWA 메타 태그
 
@@ -130,13 +133,33 @@ git push
 
 ### 3.3 기본 배정과 모델 목록 (2026-12-01 기준 공식 ID)
 
-| 에이전트 | 기본 모델 | 프로바이더 |
-|---|---|---|
-| 캡틴 (계획·종합) | `gpt-6.2-sol` | OpenAI |
-| 스카우트 (리서치) | `gemini-4-hydrogen` | Google |
-| 라이터 (카피·문서) | `claude-sonnet-5-5` | Anthropic |
-| 비주얼 (아트디렉션) | `gemini-4-neon` | Google |
-| 크리틱 (검수) | `gpt-6.2-astra` | OpenAI |
+| 에이전트 | 역할 | 기본 모델 | 프로바이더 |
+|---|---|---|---|
+| 👑 클로드 (**LEAD**) | 대장 · 오케스트레이터 (분해·배분·종합) | `claude-opus-5-5` | Anthropic |
+| ⚡ 챗지피티 | 전략 · 추론 | `gpt-6.2-sol` | OpenAI |
+| ✨ 제미나이 | 리서치 · 멀티모달 | `gemini-4-hydrogen` | Google |
+| 💙 베프 | 실행 · 조율 | `gpt-6.2-sol` | OpenAI |
+| 🌙 루나 | 분석 · 기획 | `gemini-4-neon` | Google |
+| 🎨 뮤즈 | 크리에이티브 · 비주얼 | `gemini-4-neon` | Google |
+| 🔑 키링 | 카피 · 문서 | `claude-sonnet-5-5` | Anthropic |
+| 🛡️ 부이 | 검수 · 품질관리 | `gpt-6.2-astra` | OpenAI |
+
+> 대장(`LEAD`)은 id `claude` 인 에이전트입니다. 이름·역할·임무는 바꿔도 대장 자리는 유지되며
+> (옛 id `captain` 도 대장으로 인식), 계획 작성과 최종 종합은 항상 이 에이전트가 맡습니다.
+
+### 3.4 기본 팀 이름·역할·임무 바꾸기 (언제든)
+
+기본 8명의 이름과 역할은 출발점일 뿐입니다. 두 곳에서 모두 바꿀 수 있습니다.
+
+1. **⚙ 설정 · API 연결 → 에이전트별 이름·역할·모델·임무**
+   - 이름·역할(한 줄 소개)·담당 모델은 칸에서 바로 고칩니다.
+   - **임무 · 시스템 프롬프트** 를 펼쳐 지시사항을 고칩니다. **저장** 을 누르면 다음 답변부터 적용됩니다.
+2. **사이드바/에이전트 현황의 연필 아이콘(에이전트 편집)**
+   - 아이콘·이름·역할·색·워크플로우 단계·프로바이더·모델·**시스템 프롬프트(임무)** 를 한 번에 수정.
+
+- 바꾼 값은 `localStorage` 의 `agents[].name / roleKo / system` 에 저장되어 새로고침해도 유지됩니다.
+- 임무는 **그 에이전트의 LLM 호출 시스템 프롬프트 맨 앞**에 그대로 들어갑니다. 대화·산출물은 지우지 않습니다.
+- 임무를 지우면 이름과 역할만으로 답합니다. `/tmp` 같은 메모가 아니라 서버가 없는 브라우저 저장소라는 점만 주의하세요.
 
 **OpenAI** — `gpt-6.2-astra`($8/$40), `gpt-6.2-sol`($2/$10), `gpt-6-luna`($0.10/$0.50),
 `gpt-6.1-terra`($1/$5), `gpt-5.6-sol`($4/$20), `gpt-5.4-mini`($0.75/$4.50), `gpt-5.2`($1.75/$14),
@@ -199,11 +222,11 @@ agent-war-room/
 
 | 모드 | 흐름 | 결과물 |
 |---|---|---|
-| 🎯 `ops` 지휘실 | 캡틴 계획(JSON) → 배분 → 각자 산출 → 크리틱 검수 → 캡틴 종합 | 작업실 아티팩트 생성 |
-| 🏛️ `board` 대회의실 | 캡틴 프레임 → 전원이 각자 아이디어(짧게) → 캡틴이 3개로 압축 | 아티팩트 생성 |
-| ☕ `lounge` 라운지 | 캡틴(또는 지목된 에이전트)이 3~6줄로 즉답 | 없음 |
-| `@all` | 전원이 한마디씩 → 캡틴이 짧게 정리 | 아티팩트 생성 |
-| `@에이전트` | 그 에이전트가 먼저 답 → 캡틴이 이어서 계획·진행 | 모드에 따름 |
+| 🎯 `ops` 지휘실 | 클로드 계획(JSON) → 배분 → 각자 산출 → 부이 검수 → 클로드 종합 | 작업실 아티팩트 생성 |
+| 🏛️ `board` 대회의실 | 클로드 프레임 → 전원(7명)이 각자 아이디어(짧게) → 클로드가 3개로 압축 | 아티팩트 생성 |
+| ☕ `lounge` 라운지 | 클로드(또는 지목된 에이전트)가 3~6줄로 즉답 | 없음 |
+| `@all` | 전원이 한마디씩 → 클로드가 짧게 정리 | 아티팩트 생성 |
+| `@에이전트` | 그 에이전트가 먼저 답 → 클로드가 이어서 계획·진행 | 모드에 따름 |
 
 ### 5.2 엔진 ↔ UI 이벤트 계약
 
@@ -235,8 +258,8 @@ agent-war-room/
 - 모든 에이전트 프롬프트에 **`▶ 착수: …` 한 줄 → 본문** 규칙을 넣어 "알겠습니다"식 빈 응답을 막습니다.
 - `@이름`으로 다음 담당을 호출하게 해 대화가 릴레이처럼 이어집니다.
 - 팀 구성 블록에 각자의 **모델 ID** 를 넣어, 모델별 강점을 살린 역할 분담을 유도합니다.
-- 캡틴의 계획은 JSON 으로 받아 파싱하고, 실패하면 기본 순서로 폴백합니다.
-- 401/403/404/429/키없음 은 파이프라인을 즉시 중단합니다(같은 실패를 5번 반복하지 않음).
+- 대장(클로드)의 계획은 JSON 으로 받아 파싱하고, 실패하면 기본 순서로 폴백합니다.
+- 401/403/404/429/키없음 은 파이프라인을 즉시 중단합니다(같은 실패를 7번 반복하지 않음).
 
 ---
 
@@ -250,10 +273,13 @@ PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_providers.
 PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_pages.py      # 배포본(Pages) 확인
 ```
 
-- `tests/verify.py` — 데모 파이프라인 완주, 모델명 표시, 카드에서 모델 전환·`localStorage` 유지,
-  편집 창의 프로바이더/모델/커스텀 입력, 설정의 3개 키 칸, PC·모바일 레이아웃, **콘솔 에러 0건**.
+- `tests/verify.py` — 데모 파이프라인 완주(8명 발언), 모델명 표시, 카드에서 모델 전환·`localStorage` 유지,
+  편집 창의 프로바이더/모델/커스텀 입력, 설정의 3개 키 칸과 **이름·역할·임무(system) 편집 → 새로고침 후 유지**,
+  **3.0 기본 멤버(캡틴·스카우트·라이터·비주얼·크리틱) 데이터의 8인 자동 전환**(키·대화·산출물·모델 보존),
+  PC·모바일 레이아웃, **콘솔 에러 0건**.
 - `tests/verify_providers.py` — Playwright route 로 세 프로바이더 응답을 흉내 내
-  **요청 URL·헤더·본문 형식**, SSE 누적, 토큰 집계, 키 없음 대체, 401 안내를 검증합니다.
+  **요청 URL·헤더·본문 형식**, SSE 누적, 토큰 집계, 키 없음 대체, 401 안내,
+  **바꾼 임무(system)가 실제 요청에 실리는지**를 검증합니다.
   스크린샷은 `screenshots/` 에 저장됩니다.
 
 ---
@@ -261,7 +287,9 @@ PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_pages.py  
 ## 7. 확장 포인트 (Codex / Claude Code 로 이어가기)
 
 1. **에이전트 추가** — UI의 `+ 추가`로 즉시. 코드로 고정하려면 `js/config.js`의 `DEFAULT_AGENTS`에 객체 추가
-   (`stage`는 `STAGES`의 id 중 하나, `model` 은 모델 ID).
+   (`stage`는 `STAGES`의 id 중 하나, `model` 은 모델 ID). 기본 멤버를 통째로 바꾸려면
+   `DEFAULT_AGENTS` + `TEAM_REV` 를 올리고, 옛 정체성은 `LEGACY_AGENTS` 에 한 줄 추가하면
+   기존 사용자 브라우저도 자동으로 새 구성으로 이동합니다.
 2. **모델 추가/교체** — `js/config.js`의 `MODELS`(id·provider·label·temp)와 `PRICING` 에 한 줄씩.
    UI 드롭다운과 가격 계산이 자동으로 따라옵니다.
 3. **새 프로바이더** — `PROVIDERS` 에 항목 추가 + `js/llm.js` 에 `chatXxx()` 를 만들고 `chat()` 의 switch 에 연결.
@@ -270,11 +298,12 @@ PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_pages.py  
 5. **저장소 교체** — `js/store.js`의 `load()`/`save()`만 교체.
 6. **PWA 오프라인** — `sw.js`(cache-first)를 추가하고 `app.js`에서 등록. 데모 모드는 오프라인에서도 완전히 동작합니다.
 
-### localStorage 스키마 (`awr.v2`, 3.0)
+### localStorage 스키마 (`awr.v2`, 3.1)
 
 ```jsonc
 {
   "version": 2,
+  "team": 3,                       // 팀 구성 버전 — 부족하면 로드 시 기본 멤버를 자동 업그레이드
   "settings": {
     "providers": {
       "openai":    { "apiKey": "", "baseUrl": "https://api.openai.com/v1" },
@@ -283,24 +312,32 @@ PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_pages.py  
     },
     "model": "gpt-6.2-sol", "demo": true, "temperature": 0.8, "speed": 1, "theme": "dark"
   },
-  "agents":   [{ "id": "captain", "name": "캡틴", "emoji": "👑", "role": "Captain",
+  "agents":   [{ "id": "claude", "name": "클로드", "emoji": "👑", "role": "Captain",
                  "roleKo": "대장 · 오케스트레이터", "color": "#f5b942", "stage": "plan",
-                 "model": "gpt-6.2-sol", "system": "…" }],
+                 "model": "claude-opus-5-5", "system": "…언제든 바뀔 수 있는 임무…" }],
   "channels": [{ "id": "ch_ops", "name": "지휘실", "mode": "ops",
-                 "messages": [{ "role": "agent", "agentId": "writer", "model": "claude-sonnet-5-5", "text": "…" }],
+                 "messages": [{ "role": "agent", "agentId": "keyring", "model": "claude-sonnet-5-5", "text": "…" }],
                  "plan": [], "stages": {},
                  "artifacts": [{ "id": "art_…", "title": "…", "kind": "doc|code",
-                                 "agentId": "captain", "text": "…", "createdAt": 0 }],
+                                 "agentId": "claude", "text": "…", "createdAt": 0 }],
                  "memo": { "brief": "", "rules": "" },
                  "usage": { "calls": 0, "in": 0, "out": 0,
-                            "byAgent": { "writer": { "calls": 1, "in": 120, "out": 80, "model": "claude-sonnet-5-5" } } } }],
+                            "byAgent": { "keyring": { "calls": 1, "in": 120, "out": 80, "model": "claude-sonnet-5-5" } } } }],
   "activeChannelId": "ch_ops"
 }
 ```
 
-> 2.x 데이터(`settings.apiKey`, `settings.baseUrl`, `agents[].model` 없음)는 첫 실행 시
-> **OpenAI 키를 `providers.openai` 로 이관**하고 에이전트는 기본 모델을 쓰도록 자동 변환됩니다.
-> 이전 버전(`awr.v1`, 방=대화)도 지휘실 채널로 이관됩니다.
+> **팀 구성 자동 업그레이드 (`team < 3`)** — 3.0 의 기본 멤버(캡틴·스카우트·라이터·비주얼·크리틱)
+> 또는 중간 5인 구성이 저장된 브라우저는 첫 실행 시 다음을 **자동으로** 처리합니다.
+> - 사용자가 손대지 않은 기본 멤버 → 새 8인(클로드 대장 포함)으로 교체. 옛 id 는 새 id 로 이어집니다
+>   (`captain→claude`, `scout→gemini`, `writer→keyring`, `visual→muse`, `critic→buoy`).
+> - **API 키·설정·대화·산출물·공유 메모·사용량은 그대로 보존** 하고, 대화 안의 `@캡틴` 같은 옛 호칭도
+>   새 이름으로 바꿔 이어 줍니다.
+> - 사용자가 바꿔 둔 **모델·이름·역할은 유지**합니다(임무가 옛 기본값 그대로면 새 임무로 교체).
+> - 직접 추가한 에이전트는 지우지 않고 기본 8명 뒤에 붙입니다. 업그레이드는 한 번만 일어나며(`team` 기록),
+>   이후의 에이전트 삭제·이름 변경은 그대로 존중됩니다.
+> 2.x 데이터(`settings.apiKey`, `settings.baseUrl`, `agents[].model` 없음)는 **OpenAI 키를 `providers.openai` 로 이관**하고
+> 에이전트는 기본 모델을 쓰도록 변환합니다. 이전 버전(`awr.v1`, 방=대화)도 지휘실 채널로 이관됩니다.
 
 ---
 

@@ -17,8 +17,8 @@
  */
 
 import {
-  STORAGE_KEY, LEGACY_KEY, APP_VERSION, DEFAULT_AGENTS, DEFAULT_SETTINGS,
-  DEFAULT_MEMO, CHANNELS, PROVIDERS,
+  STORAGE_KEY, LEGACY_KEY, APP_VERSION, TEAM_REV, DEFAULT_AGENTS, DEFAULT_SETTINGS,
+  DEFAULT_MEMO, CHANNELS, PROVIDERS, LEGACY_AGENTS, defaultAgent,
 } from './config.js';
 
 export const uid = (p = 'id') =>
@@ -56,11 +56,13 @@ export function load() {
   const saved = v2 || v1;
 
   const settings = normalizeSettings(saved?.settings);
-  const agents = normalizeAgents(saved?.agents);
+  const teamRev = Number(saved?.team || 0);
+  const { agents, idMap } = normalizeAgents(saved?.agents, teamRev);
+  const sub = migrationContext(agents, idMap);
 
   let channels = [];
   if (Array.isArray(v2?.channels)) {
-    channels = v2.channels.map(normalizeChannel).filter(Boolean);
+    channels = v2.channels.map((c) => normalizeChannel(c, sub)).filter(Boolean);
   }
   if (!channels.length) channels = defaultChannels();
 
@@ -72,7 +74,7 @@ export function load() {
         id: r.id, name: r.title || '이전 대화', emoji: r.emoji || '💬', mode: 'ops',
         messages: r.messages, plan: r.plan, stages: r.stages,
         createdAt: r.createdAt, updatedAt: r.updatedAt,
-      });
+      }, sub);
       if (ch) channels.unshift(ch);
     });
   }
@@ -81,7 +83,7 @@ export function load() {
     ? (v2?.activeChannelId || v1?.activeRoomId)
     : (channels.find((c) => c.mode === 'ops')?.id || channels[0].id);
 
-  return { version: 2, appVersion: APP_VERSION, settings, agents, channels, activeChannelId };
+  return { version: 2, appVersion: APP_VERSION, team: TEAM_REV, settings, agents, channels, activeChannelId };
 }
 
 function normalizeSettings(raw) {
@@ -112,26 +114,80 @@ function normalizeSettings(raw) {
   return out;
 }
 
-function normalizeChannel(c) {
+function normalizeChannel(c, sub = EMPTY_SUB) {
   if (!c || !c.id) return null;
+  const conf = CHANNELS.find((x) => x.id === c.id);
   const base = newChannel({ id: c.id, name: c.name || c.title || '채널', emoji: c.emoji, mode: c.mode || 'ops' });
+  const messages = (Array.isArray(c.messages) ? c.messages : []).map((m) => {
+    if (!m || typeof m !== 'object') return m;
+    const out = { ...m };
+    if (out.agentId) out.agentId = sub.mapId(out.agentId);
+    if (typeof out.text === 'string') out.text = sub.text(out.text);
+    return out;
+  });
+  const artifacts = (Array.isArray(c.artifacts) ? c.artifacts : []).map((a) => {
+    if (!a || typeof a !== 'object') return a;
+    const out = { ...a };
+    if (out.agentId) out.agentId = sub.mapId(out.agentId);
+    if (typeof out.title === 'string') out.title = sub.text(out.title);
+    if (typeof out.text === 'string') out.text = sub.text(out.text);
+    return out;
+  });
+  const plan = (Array.isArray(c.plan) ? c.plan : []).map((p) => {
+    if (!p || typeof p !== 'object') return p;
+    const out = { ...p };
+    if (out.agentId) out.agentId = sub.mapId(out.agentId);
+    if (typeof out.task === 'string') out.task = sub.text(out.task);
+    return out;
+  });
+  const usage = { ...blankUsage(), ...(c.usage || {}) };
+  usage.byAgent = {};
+  Object.entries(c.usage?.byAgent || {}).forEach(([id, v]) => {
+    const key = sub.mapId(id);
+    usage.byAgent[key] = { ...(usage.byAgent[key] || {}), ...(v || {}) };
+  });
   return {
     ...base,
-    welcome: c.welcome || base.welcome,
+    // 기본 채널의 인사말은 팀 구성이 바뀌면 새 문구로 맞춥니다(이름·메시지는 그대로).
+    welcome: conf?.welcome || c.welcome || base.welcome,
     createdAt: c.createdAt || Date.now(),
     updatedAt: c.updatedAt || Date.now(),
-    messages: Array.isArray(c.messages) ? c.messages : [],
-    plan: Array.isArray(c.plan) ? c.plan : [],
+    messages,
+    plan,
     stages: c.stages && typeof c.stages === 'object' ? c.stages : {},
-    artifacts: Array.isArray(c.artifacts) ? c.artifacts : [],
+    artifacts,
     memo: { ...DEFAULT_MEMO, ...(c.memo || {}) },
-    usage: { ...blankUsage(), ...(c.usage || {}), byAgent: { ...(c.usage?.byAgent || {}) } },
+    usage,
   };
 }
 
-function normalizeAgents(list) {
-  if (!Array.isArray(list) || !list.length) return structuredClone(DEFAULT_AGENTS);
-  const valid = list.filter((a) => a && a.id && a.name).map((a) => ({
+/* ------------------------------------------------------------------ */
+/* 팀 구성 마이그레이션                                                  */
+/* ------------------------------------------------------------------ */
+const EMPTY_SUB = { mapId: (id) => id, text: (t) => t };
+
+const roleKey = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+/** 저장된 에이전트가 옛 기본 멤버 그대로인지 확인 */
+function legacyOf(a) {
+  return LEGACY_AGENTS.find((l) => l.id === a.id
+    && String(a.name || '').trim() === l.name
+    && roleKey(a.roleKo) === l.roleKo) || null;
+}
+
+/**
+ * 에이전트 목록 정규화 + 팀 구성 업그레이드.
+ *   - teamRev 가 현재보다 낮으면: 사용자가 손대지 않은 옛 기본 멤버를 새 멤버로 교체하고
+ *     빠진 기본 멤버를 채워 최신 구성으로 맞춥니다.
+ *   - 사용자가 이름·역할을 바꾼 에이전트, 직접 추가한 에이전트는 그대로 둡니다.
+ *   - 모델은 사용자가 옛 기본값과 다르게 바꿨으면 유지하고, 기본값이면 새 기본으로 갑니다.
+ * @returns {{agents: object[], idMap: Object<string,string>}}
+ */
+function normalizeAgents(list, teamRev = 0) {
+  const source = (Array.isArray(list) ? list : []).filter((a) => a && a.id && a.name);
+  if (!source.length) return { agents: structuredClone(DEFAULT_AGENTS), idMap: {} };
+
+  const clean = source.map((a) => ({
     id: a.id,
     name: a.name,
     emoji: a.emoji || '🤖',
@@ -143,7 +199,62 @@ function normalizeAgents(list) {
     model: typeof a.model === 'string' ? a.model.trim() : '',
     online: a.online !== false,
   }));
-  return valid.length ? valid : structuredClone(DEFAULT_AGENTS);
+
+  // 이미 최신 팀 구성이면 사용자의 편집·삭제를 그대로 존중합니다.
+  if (Number(teamRev) >= TEAM_REV) return { agents: clean, idMap: {} };
+
+  const idMap = {};
+  const used = new Set();
+  const out = [];
+  let upgraded = 0;
+
+  clean.forEach((a) => {
+    const legacy = legacyOf(a);
+    if (!legacy) {
+      if (!used.has(a.id)) { used.add(a.id); out.push(a); }
+      return;
+    }
+    const def = defaultAgent(legacy.to);
+    if (!def || used.has(def.id)) return;
+    used.add(def.id);
+    upgraded += 1;
+    if (legacy.id !== def.id) idMap[legacy.id] = def.id;
+    out.push({
+      ...structuredClone(def),
+      model: a.model && a.model !== legacy.model ? a.model : def.model,
+      online: a.online !== false,
+    });
+  });
+
+  if (!upgraded) return { agents: out, idMap };
+
+  // 기본 8인 순서로 정렬하고 빠진 기본 멤버를 채웁니다(직접 추가한 에이전트는 뒤에).
+  const byId = new Map(out.map((a) => [a.id, a]));
+  const ordered = DEFAULT_AGENTS.map((d) => byId.get(d.id) || structuredClone(d));
+  const known = new Set(DEFAULT_AGENTS.map((d) => d.id));
+  const extra = out.filter((a) => !known.has(a.id));
+  return { agents: [...ordered, ...extra], idMap };
+}
+
+/** 대화·산출물 안의 옛 agentId 와 '@옛이름' 호칭을 새 구성으로 잇습니다. */
+function migrationContext(agents, idMap) {
+  const keys = Object.keys(idMap || {});
+  const rename = [];
+  keys.forEach((oldId) => {
+    const legacy = LEGACY_AGENTS.find((l) => l.id === oldId);
+    const next = defaultAgent(idMap[oldId]);
+    if (!legacy || !next) return;
+    if (agents.some((a) => a.name === legacy.name)) return; // 같은 이름을 쓰는 에이전트가 있으면 건드리지 않는다
+    if (legacy.name !== next.name) rename.push([legacy.name, next.name]);
+  });
+  if (!keys.length && !rename.length) return EMPTY_SUB;
+  return {
+    mapId: (id) => (id && idMap[id]) || id,
+    text: (t) => {
+      if (typeof t !== 'string' || !rename.length) return t;
+      return rename.reduce((acc, [from, to]) => acc.split(`@${from}`).join(`@${to}`), t);
+    },
+  };
 }
 
 function readJSON(key) {
@@ -161,6 +272,7 @@ export function save(state) {
     const payload = {
       version: 2,
       appVersion: APP_VERSION,
+      team: TEAM_REV,
       settings: state.settings,
       agents: state.agents.map(({ _busy, ...a }) => a),
       channels: state.channels.map((ch) => ({

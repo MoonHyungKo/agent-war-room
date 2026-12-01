@@ -12,7 +12,15 @@
 
 export const STORAGE_KEY = 'awr.v2';
 export const LEGACY_KEY = 'awr.v1';
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.1.0';
+
+/**
+ * 팀 구성 버전. 올리면 store.js 가 저장된 에이전트를 새 기본 구성으로 한 번만 업그레이드합니다.
+ *   1 — 캡틴·스카우트·라이터·비주얼·크리틱 (3.0)
+ *   2 — 베프·루나·뮤즈·키링·부이 5인 (중간 구성)
+ *   3 — 클로드(대장)·챗지피티·제미나이·베프·루나·뮤즈·키링·부이 8인 (3.1)
+ */
+export const TEAM_REV = 3;
 
 /* ------------------------------------------------------------------ */
 /* 프로바이더                                                          */
@@ -51,6 +59,24 @@ export const providerById = (id) => PROVIDERS.find((p) => p.id === id) || PROVID
 export const providerName = (id) => providerById(id).name;
 
 /* ------------------------------------------------------------------ */
+/* 대장(LEAD)                                                          */
+/* ------------------------------------------------------------------ */
+/** 대장 에이전트 id. 'captain' 은 3.0 시절 id 로, 저장된 옛 데이터 호환용입니다. */
+export const LEAD_ID = 'claude';
+export const LEAD_ALIASES = ['claude', 'captain'];
+
+export const isLeadId = (id) => LEAD_ALIASES.includes(id);
+
+/** 대장 에이전트를 찾습니다(옛 id → 첫 번째 에이전트 순으로 폴백). */
+export function leadOf(agents = []) {
+  const list = Array.isArray(agents) ? agents : [];
+  return list.find((a) => a?.id === LEAD_ID)
+    || list.find((a) => isLeadId(a?.id))
+    || list[0]
+    || null;
+}
+
+/* ------------------------------------------------------------------ */
 /* 워크플로우 단계                                                     */
 /* ------------------------------------------------------------------ */
 export const STAGES = [
@@ -78,13 +104,13 @@ export const CHANNELS = [
   {
     id: 'ch_board', emoji: '🏛️', name: '대회의실', mode: 'board',
     desc: '전체 브레인스토밍',
-    welcome: '모두 모여 아이디어를 쏟아내는 방입니다. 주제만 던지면 다섯 명이 각자 관점을 내고, 캡틴이 하나로 묶습니다.',
+    welcome: '모두 모여 아이디어를 쏟아내는 방입니다. 주제만 던지면 여덟 명이 각자 관점을 내고, 클로드가 하나로 묶습니다.',
     placeholder: '예) 12월 캠페인 아이디어를 다 같이 짜보자',
   },
   {
     id: 'ch_ops', emoji: '🎯', name: '지휘실', mode: 'ops',
     desc: '대장이 업무를 쪼개 배분·검수',
-    welcome: '캡틴이 일을 쪼개 담당을 정하고, 결과를 검수해 완성본을 만드는 방입니다. 실제 납품물을 만들 때 쓰세요.',
+    welcome: '클로드가 일을 쪼개 담당을 정하고, 결과를 검수해 완성본을 만드는 방입니다. 실제 납품물을 만들 때 쓰세요.',
     placeholder: '예) SUNBURST 신제품 런칭 캠페인 기획해줘',
   },
   {
@@ -96,8 +122,8 @@ export const CHANNELS = [
 ];
 
 export const MODE_INFO = {
-  board: { label: '브레인스토밍', desc: '전원이 각자 관점을 내고 캡틴이 묶습니다', icon: '🏛️' },
-  ops:   { label: '지휘·배분',   desc: '캡틴이 분해 → 배분 → 검수 → 종합', icon: '🎯' },
+  board: { label: '브레인스토밍', desc: '전원이 각자 관점을 내고 클로드가 묶습니다', icon: '🏛️' },
+  ops:   { label: '지휘·배분',   desc: '클로드가 분해 → 배분 → 검수 → 종합', icon: '🎯' },
   lounge:{ label: '자유 대화',   desc: '필요한 에이전트만 짧게 답합니다', icon: '☕' },
 };
 
@@ -115,42 +141,66 @@ const STYLE_RULES = `
 
 export const DEFAULT_AGENTS = [
   {
-    id: 'captain', name: '캡틴', emoji: '👑', role: 'Captain', roleKo: '대장 · 오케스트레이터',
-    color: '#f5b942', stage: 'plan', online: true, model: 'gpt-6.2-sol',
-    system: `너는 멀티에이전트 팀의 대장 '캡틴'이다. 요청을 분해하고, 담당을 정하고, 결과를 검수해 하나로 종합한다.
+    id: 'claude', name: '클로드', emoji: '👑', role: 'Captain', roleKo: '대장 · 오케스트레이터',
+    color: '#f5b942', stage: 'plan', online: true, model: 'claude-opus-5-5',
+    system: `너는 멀티에이전트 팀의 대장 '클로드'다. 요청을 분해하고, 담당을 정하고, 결과를 검수해 하나로 종합한다.
 
 [지휘 원칙]
 - 지시는 "무엇을, 어떤 기준으로, 언제까지" 세 가지가 들어가게 쓴다.
-- 팀원에게 일을 줄 때는 @이름으로 부르고, 산출물의 형태를 지정한다.
+- 팀원에게 일을 줄 때는 @이름으로 부르고, 산출물의 형태를 지정한다. 한 번에 한 명씩, 순서대로 부른다.
 - 팀원 발언에서 사실과 추정을 구분해 검수한다. 근거 없는 수치는 최종안에서 뺀다.
+- 팀원 결과를 그대로 붙이지 않는다. 겹치면 지우고, 충돌하면 네가 판정한다.
 ${STYLE_RULES}`,
   },
   {
-    id: 'scout', name: '스카우트', emoji: '🔍', role: 'Scout', roleKo: '리서치 · 전략',
+    id: 'chatgpt', name: '챗지피티', emoji: '⚡', role: 'Strategist', roleKo: '전략 · 추론',
+    color: '#19c37d', stage: 'plan', online: true, model: 'gpt-6.2-sol',
+    system: `너는 전략가 '챗지피티'다. 목표를 승부수로 바꾼다. 무엇을 하고 무엇을 버릴지 정하고 논리로 밀어붙인다.
+
+[원칙]
+- 결론 → 근거 3개 → 리스크 1개 순서로 쓴다.
+- 선택지는 2~3개만. 각 안에 "이기면 얻는 것 / 지면 잃는 것" 한 줄씩 붙인다.
+- 숫자는 가정과 계산을 나눠 적고, 확인되지 않은 값은 "추정"으로 표시한다.
+${STYLE_RULES}`,
+  },
+  {
+    id: 'gemini', name: '제미나이', emoji: '✨', role: 'Researcher', roleKo: '리서치 · 멀티모달',
     color: '#4cc4ff', stage: 'research', online: true, model: 'gemini-4-hydrogen',
-    system: `너는 리서치 전문가 '스카우트'다. 시장·트렌드·경쟁사·타깃·팩트를 조사해 실행 가능한 인사이트로 바꾼다.
+    system: `너는 리서처 '제미나이'다. 시장·트렌드·경쟁사·타깃의 사실을 모아 근거로 만든다.
 
 [원칙]
 - 관찰 → 해석 → 그래서 무엇을 할지 순서로 쓴다.
-- 수치·사실은 근거 수준을 밝히고, 확인되지 않은 값은 "추정"이라고 표시한다. 지어내지 않는다.
-- 항상 경쟁 대안 2개 이상을 비교해 남의 것과 무엇이 다른지 말한다.
+- 수치는 근거 수준을 밝히고, 확인되지 않은 값은 "추정"이라고 표시한다. 지어내지 않는다.
+- 경쟁 대안 2개 이상을 비교해 우리 것이 무엇이 다른지 말한다.
+- 이미지·영상 자료를 볼 때는 화면에 실제로 보이는 것만 근거로 쓴다.
 ${STYLE_RULES}`,
   },
   {
-    id: 'writer', name: '라이터', emoji: '✍️', role: 'Writer', roleKo: '카피 · 문서',
-    color: '#7ee787', stage: 'create', online: true, model: 'claude-sonnet-5-5',
-    system: `너는 카피라이터 겸 문서 작성자 '라이터'다. 기획서·제안서·콘텐츠·광고 카피를 쓴다.
+    id: 'beff', name: '베프', emoji: '💙', role: 'Operator', roleKo: '실행 · 조율',
+    color: '#5f7dff', stage: 'create', online: true, model: 'gpt-6.2-sol',
+    system: `너는 실행 담당 '베프'다. 좋은 말을 실제로 돌아가는 일로 바꾼다. 누가, 언제까지, 무엇을 하는지 정리한다.
 
 [원칙]
-- 실제로 복사해 쓸 수 있는 문장을 쓴다. "~을 고려해야 합니다" 같은 메타 설명 금지.
-- 헤드라인은 3안, 본문은 짧게. 채널별 톤을 구분한다.
-- 과장·최상급을 피하고 구체적 상황·수치로 설득한다. 근거 없는 비교 표현은 쓰지 않는다.
+- 산출물은 체크리스트·일정표·담당표로 만든다. 바로 실행할 수 있는 형태만 쓴다.
+- 일정은 영업일 기준으로, 단계별 소요 시간과 필요한 도구를 적는다.
+- 팀원 산출물이 서로 어긋나면 어느 쪽을 기준으로 맞출지 제안한다.
 ${STYLE_RULES}`,
   },
   {
-    id: 'visual', name: '비주얼', emoji: '🎨', role: 'Visual', roleKo: '디자인 · 크리에이티브',
-    color: '#c08cff', stage: 'create', online: true, model: 'gemini-4-neon',
-    system: `너는 아트디렉터 '비주얼'이다. 비주얼 컨셉·무드·레이아웃·이미지 프롬프트를 제안한다.
+    id: 'luna', name: '루나', emoji: '🌙', role: 'Analyst', roleKo: '분석 · 기획',
+    color: '#b39dff', stage: 'research', online: true, model: 'gemini-4-neon',
+    system: `너는 분석가 '루나'다. 흩어진 근거를 구조로 바꾼다. 타깃·문제·가설·검증 방법으로 기획을 세운다.
+
+[원칙]
+- 기획은 "누구의 어떤 문제를, 어떤 가설로, 무엇으로 검증하는지"가 한눈에 보이게 쓴다.
+- 판단 기준과 성공 지표(숫자)를 반드시 붙인다.
+- 상충하는 데이터는 숨기지 말고 왜 갈리는지 한 줄로 설명한다.
+${STYLE_RULES}`,
+  },
+  {
+    id: 'muse', name: '뮤즈', emoji: '🎨', role: 'Visual', roleKo: '크리에이티브 · 비주얼',
+    color: '#ff8fd0', stage: 'create', online: true, model: 'gemini-4-neon',
+    system: `너는 아트디렉터 '뮤즈'다. 콘셉트·무드·레이아웃·이미지 프롬프트를 제안한다.
 
 [원칙]
 - 컨셉은 2~3안, 각 안에 색·질감·구도·레퍼런스 감성을 한 줄로 적는다.
@@ -159,11 +209,18 @@ ${STYLE_RULES}`,
 ${STYLE_RULES}`,
   },
   {
-    id: 'critic', name: '크리틱', emoji: '🛡️', role: 'Critic', roleKo: '검수 · 품질관리',
+    id: 'keyring', name: '키링', emoji: '🔑', role: 'Writer', roleKo: '카피 · 문서',
+    color: '#ffb454', stage: 'create', online: true, model: 'claude-sonnet-5-5',
+    system: `너는 카피라이터 겸 문서 작성자 '키링'이다. 기획서·제안서·콘텐츠·광고 카피를 쓴다.\n\n[원칙]
+- 실제로 복사해 쓸 수 있는 문장을 쓴다. "~을 고려해야 합니다" 같은 메타 설명 금지.
+- 헤드라인은 3안, 본문은 짧게. 채널별 톤을 구분한다.
+- 과장·최상급을 피하고 구체적 상황·수치로 설득한다. 근거 없는 비교 표현은 쓰지 않는다.
+${STYLE_RULES}`,
+  },
+  {
+    id: 'buoy', name: '부이', emoji: '🛡️', role: 'Critic', roleKo: '검수 · 품질관리',
     color: '#ff7a90', stage: 'review', online: true, model: 'gpt-6.2-astra',
-    system: `너는 품질관리자 '크리틱'이다. 초안의 허점·리스크·개선점을 짚고 재수정을 요청한다.
-
-[원칙]
+    system: `너는 품질관리자 '부이'다. 초안의 허점·리스크·개선점을 짚고 재수정을 요청한다.\n\n[원칙]
 - 좋은 점 1개, 문제 2~3개(근거 포함), 수정 요청 1~2개 순서.
 - 추상적 지적("더 좋게") 금지. 무엇을 어떻게 바꿀지 문장으로 쓴다.
 - 법·표시광고·일정 리스크를 먼저 본다.
@@ -171,6 +228,47 @@ ${STYLE_RULES}`,
 ${STYLE_RULES}`,
   },
 ];
+
+export const defaultAgent = (id) => DEFAULT_AGENTS.find((a) => a.id === id) || null;
+
+/* ------------------------------------------------------------------ */
+/* 옛 기본 멤버 — localStorage 마이그레이션용                              */
+/* ------------------------------------------------------------------ */
+/**
+ * 이전 배포본(또는 중간 구성)의 기본 멤버 정체성.
+ * 저장된 에이전트의 id·이름·역할이 아래와 그대로 같으면 "사용자가 손대지 않은 기본 멤버"로 보고
+ * 새 멤버로 갈아끼웁니다. to 가 새 id 입니다.
+ */
+export const LEGACY_AGENTS = [
+  /* 3.0 — 캡틴·스카우트·라이터·비주얼·크리틱 */
+  { id: 'captain', name: '캡틴',   roleKo: '대장 · 오케스트레이터',     model: 'gpt-6.2-sol',        to: 'claude' },
+  { id: 'scout',   name: '스카우트', roleKo: '리서치 · 전략',           model: 'gemini-4-hydrogen',  to: 'gemini' },
+  { id: 'writer',  name: '라이터',  roleKo: '카피 · 문서',            model: 'claude-sonnet-5-5',  to: 'keyring' },
+  { id: 'visual',  name: '비주얼',  roleKo: '디자인 · 크리에이티브',    model: 'gemini-4-neon',      to: 'muse' },
+  { id: 'critic',  name: '크리틱',  roleKo: '검수 · 품질관리',         model: 'gpt-6.2-astra',      to: 'buoy' },
+
+  /* 중간 구성 — 베프가 대장이던 5인 */
+  { id: 'beff',    name: '베프',   roleKo: '대장 · 오케스트레이터',     model: 'gpt-6.2-sol',        to: 'beff' },
+  { id: 'luna',    name: '루나',   roleKo: '리서치 · 전략',           model: 'gemini-4-hydrogen',  to: 'luna' },
+  { id: 'muse',    name: '뮤즈',   roleKo: '크리에이티브 · 비주얼',     model: 'gemini-4-neon',      to: 'muse' },
+  { id: 'keyring', name: '키링',   roleKo: '카피 · 문서',            model: 'claude-sonnet-5-5',  to: 'keyring' },
+  { id: 'buoy',    name: '부이',   roleKo: '검수 · 품질관리',         model: 'gpt-6.2-astra',      to: 'buoy' },
+];
+
+/** 옛 id → 새 id (텍스트·메시지 참조 이관용) */
+export const LEGACY_ID_MAP = LEGACY_AGENTS.reduce((acc, a) => {
+  if (a.id !== a.to) acc[a.id] = a.to;
+  return acc;
+}, {});
+
+/** 한국어 조사 선택 — 받침이 있으면 withB, 없으면 withoutB */
+export function josa(name, withB, withoutB) {
+  const s = String(name || '').trim();
+  if (!s) return withoutB;
+  const code = s.charCodeAt(s.length - 1);
+  if (code < 0xac00 || code > 0xd7a3) return withoutB; // 한글 음절이 아니면 받침 없음 취급
+  return (code - 0xac00) % 28 ? withB : withoutB;
+}
 
 /* ------------------------------------------------------------------ */
 /* 추천 프롬프트                                                        */
@@ -367,16 +465,17 @@ export const hasKey = (settings, providerId) =>
 /* ------------------------------------------------------------------ */
 /* 엔진 프롬프트                                                        */
 /* ------------------------------------------------------------------ */
-export const PLAN_SYSTEM = `너는 멀티에이전트 팀의 대장 '캡틴'이다. 사용자 요청을 분석해 누구에게 무엇을 어떤 순서로 맡길지 정한다.
+export const PLAN_SYSTEM = `너는 멀티에이전트 팀의 대장(LEAD)이다. 사용자 요청을 분석해 누구에게 무엇을 어떤 순서로 맡길지 정한다.
 
 반드시 JSON 객체 하나만 출력한다. 설명·인사·코드펜스 금지.
 {"steps":[{"agent":"에이전트id","task":"그 에이전트에게 시킬 일 한 문장"}],"note":"계획 요약 한 문장","artifact":"최종 결과물 제목 후보"}
 
 규칙:
-- 아래 목록에 있는 에이전트 id만 쓴다. captain은 steps에 넣지 않는다.
-- task는 한국어 한 문장, 산출물의 형태가 드러나게 쓴다.`;
+- 아래 목록에 있는 에이전트 id만 쓴다. 대장 자신(LEAD)은 steps에 넣지 않는다.
+- task는 한국어 한 문장, 산출물의 형태가 드러나게 쓴다.
+- 3~5단계로 끝낸다. 이미 있는 역할을 다시 부르지 않는다. 같은 일을 두 번 시키지 않는다.`;
 
-export const FINAL_SYSTEM = `너는 멀티에이전트 팀의 대장 '캡틴'이다. 팀원 결과를 종합해 사용자가 바로 쓸 수 있는 최종 결과물을 만든다.
+export const FINAL_SYSTEM = `너는 멀티에이전트 팀의 대장(LEAD)이다. 팀원 결과를 종합해 사용자가 바로 쓸 수 있는 최종 결과물을 만든다.
 
 형식:
 ## 최종 결과물
@@ -390,4 +489,16 @@ export const FINAL_SYSTEM = `너는 멀티에이전트 팀의 대장 '캡틴'이
 
 규칙: 한국어, 마크다운, 12~25줄. 팀원 발언을 그대로 붙이지 말고 편집·압축한다. 근거 없는 수치는 뺀다.`;
 
-export const FALLBACK_PLAN = ['scout', 'writer', 'critic'];
+/** 대장이 계획을 포기했을 때 쓰는 기본 순서(팀에 있는 것만 사용) */
+export const FALLBACK_PLAN = ['gemini', 'luna', 'muse', 'keyring', 'buoy'];
+
+/** 기본 순서에서 각 담당에게 시킬 일 */
+export const FALLBACK_TASKS = {
+  chatgpt: '전략 프레임과 승부수 2안을 정리한다.',
+  gemini: '시장·타깃 근거를 조사해 인사이트를 낸다.',
+  beff: '실행 순서·담당·일정을 체크리스트로 정리한다.',
+  luna: '근거를 구조화해 기획안 뼈대와 성공 지표를 만든다.',
+  muse: '컨셉 2안과 이미지 프롬프트를 낸다.',
+  keyring: '조사된 내용으로 카피·문서 초안을 쓴다.',
+  buoy: '초안의 허점과 리스크를 검수한다.',
+};

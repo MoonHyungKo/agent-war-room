@@ -9,6 +9,7 @@ import { renderMarkdown, hexA } from './markdown.js';
 import {
   STAGES, TABS, SAMPLE_PROMPTS, PRESETS, MODELS, QUICK_CHIPS, MODE_INFO, priceOf,
   PROVIDERS, DEFAULT_SETTINGS, providerById, providerOfModel, hasKey, hasAnyKey, modelMeta,
+  isLeadId,
 } from './config.js';
 
 let h = {};
@@ -208,11 +209,23 @@ export function renderSettingsAgents(state) {
       <div class="sa-custom" ${custom ? '' : 'hidden'}>
         <input type="text" list="modelOptions" value="${custom ? esc(model) : ''}" placeholder="정확한 모델 ID" aria-label="커스텀 모델 ID" />
       </div>
+      <details class="sa-mission">
+        <summary>임무 · 시스템 프롬프트 <span>${a.system ? '수정 가능' : '비어 있음'}</span></summary>
+        <textarea data-field="system" rows="4" placeholder="이 에이전트가 어떤 관점으로 답할지 적어주세요. 언제든 바꿀 수 있습니다.">${esc(a.system || '')}</textarea>
+      </details>
     </div>`;
   }).join('');
+
+  // 임무를 펼치면 그 칸이 잘리지 않도록 스크롤 영역을 맞춰줍니다.
+  wrap.querySelectorAll('.sa-mission').forEach((d) => {
+    d.addEventListener('toggle', () => {
+      if (!d.open) return;
+      setTimeout(() => d.scrollIntoView({ block: 'nearest' }), 30);
+    });
+  });
 }
 
-/** 설정 모달의 에이전트 행 → 저장할 값 */
+/** 설정 모달의 에이전트 행 → 저장할 값 (임무=system 포함) */
 function readSettingsAgents() {
   const wrap = h.els.settingsAgentList;
   if (!wrap) return [];
@@ -223,7 +236,9 @@ function readSettingsAgents() {
     const sel = row.querySelector('[data-field="model"]');
     const custom = row.querySelector('.sa-custom input')?.value.trim() || '';
     const model = sel?.value === '__custom__' ? custom : (sel?.value || '');
-    return { id, name, roleKo, model };
+    const sysEl = row.querySelector('[data-field="system"]');
+    const system = sysEl ? sysEl.value : null;
+    return { id, name, roleKo, model, system };
   });
 }
 
@@ -414,7 +429,7 @@ export function renderAgents(state) {
     node.innerHTML = `
       <div class="avatar ${a._busy ? 'busy' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .34)};color:${a.color}">${a.emoji || '🤖'}</div>
       <div class="agent-met">
-        <div class="agent-name"><span>${esc(a.name)}</span>${a.id === 'captain' ? '<span class="tag-captain">Lead</span>' : ''}</div>
+        <div class="agent-name"><span>${esc(a.name)}</span>${isLeadId(a.id) ? '<span class="tag-captain">Lead</span>' : ''}</div>
         <div class="agent-role">${a._busy ? '<span style="color:var(--warn)">작업 중…</span>' : esc(a.roleKo || a.role || '')}</div>
       </div>
       <button class="agent-edit" aria-label="${esc(a.name)} 수정">
@@ -426,9 +441,14 @@ export function renderAgents(state) {
     wrap.appendChild(node);
   });
 
-  h.els.avatarStack.innerHTML = state.agents.slice(0, 5)
-    .map((a) => `<span class="mini" style="background:${hexA(a.color, .18)};color:${a.color}" title="${esc(a.name)}">${a.emoji || '🤖'}</span>`)
-    .join('');
+  // 상단 참여자 아이콘 — PC 는 전원, 모바일은 앞 4명 + 나머지 인원 배지(넘치면 가로 스크롤).
+  const limit = window.matchMedia('(max-width: 880px)').matches ? 4 : 8;
+  const shown = state.agents.slice(0, limit);
+  const rest = state.agents.length - shown.length;
+  h.els.avatarStack.innerHTML = shown
+    .map((a) => `<span class="mini" style="background:${hexA(a.color, .18)};color:${a.color}" title="${esc(a.name)} · ${esc(a.roleKo || a.role || '')}">${a.emoji || '🤖'}</span>`)
+    .join('') + (rest > 0 ? `<span class="mini more" title="${esc(state.agents.map((a) => a.name).join(', '))}">+${rest}</span>` : '');
+  h.els.avatarStack.title = `${state.agents.length}명 참여 · ${state.agents.map((a) => a.name).join(', ')}`;
 }
 
 export function renderHeader(state) {
@@ -536,9 +556,9 @@ function buildMessage(m) {
     // 이 메시지가 실제로 호출한 모델 (저장된 값 → 에이전트 배정 → 기본 모델)
     const model = m.model || (a.model || '');
     const provider = model ? providerById(providerOfModel(model)) : null;
-    node = el('div', `msg agent ${a.id === 'captain' ? 'mgr' : ''} ${isFinal ? 'final' : ''}`);
+    node = el('div', `msg agent ${isLeadId(a.id) ? 'mgr' : ''} ${isFinal ? 'final' : ''}`);
     node.innerHTML = `
-      <div class="msg-avatar ${a.id === 'captain' ? 'captain' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .32)};color:${a.color}">${a.emoji || '🤖'}</div>
+      <div class="msg-avatar ${isLeadId(a.id) ? 'captain' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .32)};color:${a.color}">${a.emoji || '🤖'}</div>
       <div class="msg-main">
         <div class="msg-head">
           <span class="msg-name">${esc(a.name)}</span>
@@ -661,7 +681,7 @@ export function renderStages(ch) {
 
   const plan = ch.plan || [];
   if (!plan.length) {
-    h.els.planSteps.innerHTML = '<div class="plan-empty">아직 지시가 없습니다.<br />메시지를 보내면 캡틴이 계획을 세웁니다.</div>';
+    h.els.planSteps.innerHTML = '<div class="plan-empty">아직 지시가 없습니다.<br />메시지를 보내면 대장이 계획을 세웁니다.</div>';
   } else {
     h.els.planSteps.innerHTML = plan.map((p) => {
       const a = agentsRef.find((x) => x.id === p.agentId) || { name: p.agentId, emoji: '🤖', color: '#8b8b96' };
@@ -725,7 +745,7 @@ export function renderArtifacts(state) {
   list.sort((a, b) => b.createdAt - a.createdAt);
 
   if (!list.length) {
-    grid.innerHTML = `<div class="ar-empty"><b>아직 산출물이 없습니다.</b><br />${artifactScope === 'this' ? '이 채널에서' : '어떤 채널에서든'} 캡틴이 최종 결과물을 내면 자동으로 저장됩니다.</div>`;
+    grid.innerHTML = `<div class="ar-empty"><b>아직 산출물이 없습니다.</b><br />${artifactScope === 'this' ? '이 채널에서' : '어떤 채널에서든'} 대장이 최종 결과물을 내면 자동으로 저장됩니다.</div>`;
     return;
   }
 
@@ -819,7 +839,7 @@ export function renderAgentStatus(state) {
     return `<div class="agc ${a._busy ? 'working' : ''}">
       <div class="agc-top">
         <span class="agc-ava" style="background:${hexA(a.color, .16)};color:${a.color}">${a.emoji || '🤖'}</span>
-        <span><span class="agc-name">${esc(a.name)}${a.id === 'captain' ? '<span class="tag-captain">Lead</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role)}</span></span>
+        <span><span class="agc-name">${esc(a.name)}${isLeadId(a.id) ? '<span class="tag-captain">Lead</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role)}</span></span>
         <span class="agc-state ${a._busy ? 'working' : ''}">${a._busy ? '작업 중' : '대기'}</span>
       </div>
       <div class="agc-model" title="모델을 바로 바꿀 수 있습니다">
@@ -1048,7 +1068,7 @@ export function openAgentModal(agent) {
   const initialModel = agent?.model || stateRef?.settings?.model || DEFAULT_SETTINGS.model;
   h.els.agentProvider.value = providerOfModel(initialModel);
   fillAgentModelSelect(h.els, h.els.agentProvider.value, initialModel);
-  h.els.deleteAgentBtn.hidden = !isEdit || agent?.id === 'captain';
+  h.els.deleteAgentBtn.hidden = !isEdit || isLeadId(agent?.id);
   h.els.agentModal.dataset.editing = agent?.id || '';
   openModal('agentModal');
   setTimeout(() => h.els.agentName.focus(), 60);

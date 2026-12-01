@@ -1,7 +1,7 @@
 {
   "name": "Agent War Room — 멀티에이전트 채팅방",
   "short_name": "War Room",
-  "description": "AI 에이전트 5명이 한 방에서 협업해 결과를 만드는 멀티에이전트 채팅방",
+  "description": "AI 에이전트 8명이 한 방에서 협업해 결과를 만드는 멀티에이전트 채팅방",
   "lang": "ko",
   "dir": "ltr",
   "start_url": ".",
