@@ -1,0 +1,8 @@
+# Cloudflare Workers 설정 — `npx wrangler deploy` 로 배포합니다.
+name = "agent-war-room-proxy"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# 앱을 여는 주소(쉼표 구분). 비우면 모든 출처 허용(권장하지 않음).
+ALLOWED_ORIGINS = "http://localhost:8080"

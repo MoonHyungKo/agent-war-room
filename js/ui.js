@@ -1,179 +1,1408 @@
 /**
- * ui.js — 화면 렌더러.
+ * ui.js — 화면 렌더러 (v4).
  *
- * 탭(회의실/작업실/에이전트 현황/공유 메모), 채널 칩, @멘션 바, 산출물 카드,
- * 토큰/비용 현황, 테마 전환을 담당합니다. 엔진은 모릅니다.
+ *  - 사이드바: 채널 목록(실행 중 표시·산출물 수) + 팀(상태·지목·편집) + 연결 상태
+ *  - 상단: 채널 제목·모드 + 보기 전환(대화·산출물·팀 현황·브리프) + 채널 메뉴 + 실행 현황 토글
+ *  - 대화: 병렬 스트리밍 말풍선(메시지 id 단위), 스마트 스크롤(읽는 중이면 끌어내리지 않음),
+ *          최종 결과물 카드(복사·다운로드·산출물 보기·다시 실행 + 실행 통계)
+ *  - 실행 현황: 단계 파이프라인 · 담당 배분(상태·소요·토큰) · 이번 실행 통계 · 채널 메타
+ *  - 모달: 설정(연결·팀 구성·일반 탭) · 에이전트 · 채널 · 산출물 · 확인 · 명령 팔레트
+ *
+ * 엔진은 모릅니다. app.js 가 넘겨주는 상태만 그립니다.
  */
 
-import { renderMarkdown, hexA } from './markdown.js';
+import { renderMarkdown, safeColor } from './markdown.js';
 import {
-  STAGES, TABS, SAMPLE_PROMPTS, PRESETS, MODELS, QUICK_CHIPS, MODE_INFO, priceOf,
+  STAGES, TABS, SAMPLE_PROMPTS, PRESETS, MODELS, MODE_INFO, priceOf,
   PROVIDERS, DEFAULT_SETTINGS, providerById, providerOfModel, hasKey, hasAnyKey, modelMeta,
-  leadOf,
+  leadOf, DEMO_SPEEDS, APP_VERSION, ATTACH_LIMITS,
 } from './config.js';
 
-let h = {};
-let agentsRef = [];
-let channelRef = null;
-let stateRef = null;
+let H = {};
+let S = null; // 상태 참조
+let els = {};
 let artifactScope = 'this';
-let currentNode = null;
-let mentionState = null;
-const nodeMap = new Map();
+let artifactQuery = '';
+let currentArtifact = null;
+let stick = true;
+let memoDirty = false;
+let previewTheme = null;
+let lastFocus = null;
+let attachCount = 0;
+const nodeMap = new Map(); // msgId → .msg 노드
+const pending = new Map(); // msgId → msg (RAF 렌더 대기)
+let raf = 0;
 
 const $ = (s) => document.querySelector(s);
-const el = (tag, cls, html) => {
-  const n = document.createElement(tag);
-  if (cls) n.className = cls;
-  if (html != null) n.innerHTML = html;
-  return n;
-};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const time = (ts) => new Date(ts || Date.now()).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
-const nfmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n || 0));
-const usd = (v) => (v >= 0.01 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`);
+const nfmt = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1000) return `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k`;
+  return String(v);
+};
+const usd = (v) => (v >= 0.01 || v === 0 ? `$${(v || 0).toFixed(2)}` : `$${v.toFixed(4)}`);
+const dur = (ms) => {
+  const s = (Number(ms) || 0) / 1000;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  return `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, '0')}s`;
+};
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const mq = (q) => window.matchMedia(q).matches;
+const activeChannel = () => S?.channels.find((c) => c.id === S.activeChannelId) || S?.channels[0];
+const agentById = (id) => S?.agents.find((a) => a.id === id);
+const leadId = () => leadOf(S?.agents || [])?.id || null;
+const FALLBACK_AGENT = { name: '에이전트', roleKo: '', color: '#8b8b96', emoji: '🤖' };
 
-/** 지금 팀의 대장(LEAD) id — 옛 id 가 남아 있어도 배지는 한 명만 불습니다. */
-const leadIdOf = (list) => leadOf(list)?.id || null;
+function avatar(a, cls = '', { status = false, busy = false } = {}) {
+  const ag = a || FALLBACK_AGENT;
+  return `<span class="avatar ${cls}${busy ? ' busy' : ''}" style="--c:${safeColor(ag.color)}" aria-hidden="true">${esc(ag.emoji || '🤖')}${status ? '<i class="st"></i>' : ''}</span>`;
+}
 
+/* ================================================================== */
+/* INIT                                                                */
+/* ================================================================== */
 export function initUI(handlers) {
-  h = handlers;
-  const els = {
-    sidebar: $('#sidebar'), backdrop: $('#backdrop'), drawerClose: $('#drawerClose'), menuBtn: $('#menuBtn'),
-    agentList: $('#agentList'), addAgentBtn: $('#addAgentBtn'),
-    presetList: $('#presetList'),
-    roomTitle: $('#roomTitle'), roomSub: $('#roomSub'), liveDot: $('#liveDot'),
-    modePill: $('#modePill'), modeLabel: $('#modeLabel'), avatarStack: $('#avatarStack'),
-    themeBtn: $('#themeBtn'), settingsBtn: $('#settingsBtn'), settingsBtn2: $('#settingsBtn2'),
-    stageToggle: $('#stageToggle'), tabs: $('#tabs'), channelRow: $('#channelRow'),
-    viewChat: $('#viewChat'), viewWorkroom: $('#viewWorkroom'), viewAgents: $('#viewAgents'), viewMemo: $('#viewMemo'),
-    stagePanel: $('#stagePanel'), stageHeadValue: $('#stageHeadValue'), stagePct: $('#stagePct'),
-    progressBar: $('#progressBar'), stageList: $('#stageList'), stageListMobile: $('#stageListMobile'),
-    planSteps: $('#planSteps'), channelMeta: $('#channelMeta'),
-    mobileStage: $('#mobileStage'), msumBtn: $('#msumBtn'), msumValue: $('#msumValue'), msumBar: $('#msumBar'),
-    messages: $('#messages'), suggestRow: $('#suggestRow'), mentionBar: $('#mentionBar'),
-    input: $('#promptInput'), inputShell: $('#inputShell'), sendBtn: $('#sendBtn'), stopBtn: $('#stopBtn'),
-    hintRight: $('#hintRight'),
-    // settings
-    settingsModal: $('#settingsModal'), demoToggle: $('#demoToggle'),
-    modelInput: $('#modelInput'), modelOptions: $('#modelOptions'),
-    tempInput: $('#tempInput'), tempValue: $('#tempValue'),
-    saveSettingsBtn: $('#saveSettingsBtn'), resetAllBtn: $('#resetAllBtn'),
-    themeSeg: $('#themeSeg'), settingsAgentList: $('#settingsAgentList'),
-    keyInputs: {}, baseInputs: {}, stateLabels: {}, testLabels: {},
-    // agent
-    agentModal: $('#agentModal'), agentModalTitle: $('#agentModalTitle'), agentEmoji: $('#agentEmoji'),
-    agentName: $('#agentName'), agentRole: $('#agentRole'), agentColor: $('#agentColor'),
-    agentStage: $('#agentStage'), agentSystem: $('#agentSystem'),
-    agentProvider: $('#agentProvider'), agentModelSelect: $('#agentModelSelect'),
-    agentCustomWrap: $('#agentCustomWrap'), agentModelInput: $('#agentModelInput'), agentModelHelp: $('#agentModelHelp'),
-    saveAgentBtn: $('#saveAgentBtn'), deleteAgentBtn: $('#deleteAgentBtn'),
-    // channel
-    channelModal: $('#channelModal'), channelEmoji: $('#channelEmoji'), channelName: $('#channelName'),
-    channelMode: $('#channelMode'), saveChannelBtn: $('#saveChannelBtn'),
-    // workroom
-    artifactGrid: $('#artifactGrid'), scopeThis: $('#scopeThis'), scopeAll: $('#scopeAll'),
-    // status
-    usageStrip: $('#usageStrip'), usageSub: $('#usageSub'), agentCards: $('#agentCards'), resetUsageBtn: $('#resetUsageBtn'),
-    // memo
-    memoBrief: $('#memoBrief'), memoRules: $('#memoRules'), saveMemoBtn: $('#saveMemoBtn'), memoSub: $('#memoSub'),
-    // artifact modal
-    artifactModal: $('#artifactModal'), artifactTitle: $('#artifactTitle'), artifactMeta: $('#artifactMeta'),
-    artifactBody: $('#artifactBody'), artifactCopyBtn: $('#artifactCopyBtn'), artifactDownloadBtn: $('#artifactDownloadBtn'),
-    toast: $('#toast'),
-  };
-  h.els = els;
-  window.__ui = els;
+  H = handlers;
+  const ids = [
+    'app', 'sidebar', 'backdrop', 'drawerClose', 'menuBtn', 'paletteBtn', 'paletteKbd', 'channelList', 'addChannelBtn',
+    'agentList', 'addAgentBtn', 'addAgentBtn2', 'teamCount', 'connCard', 'connDot', 'connTitle', 'connSub', 'settingsBtn',
+    'roomEmoji', 'roomTitle', 'modeBadge', 'roomSub', 'liveDot', 'tabs', 'themeBtn', 'moreBtn', 'inspectorBtn',
+    'runbar', 'runbarState', 'runbarFill', 'runbarPct',
+    'viewChat', 'viewWorkroom', 'viewAgents', 'viewMemo', 'messages', 'jumpBtn', 'composer', 'inputShell', 'promptInput',
+    'mentionBtn', 'modeHint', 'hintRight', 'sendBtn', 'stopBtn', 'kbdMod',
+    'workroomSub', 'artifactSearch', 'scopeSeg', 'artifactGrid',
+    'usageSub', 'resetUsageBtn', 'usageStrip', 'agentCards',
+    'memoSub', 'memoState', 'saveMemoBtn', 'memoBrief', 'memoRules', 'briefCount', 'rulesCount',
+    'inspector', 'inspectorClose', 'runState', 'stageHeadValue', 'stageList', 'progressBar', 'runClock', 'stagePct',
+    'planFlow', 'planSteps', 'runStats', 'channelMeta',
+    'moreMenu', 'mentionMenu',
+    'settingsModal', 'settingsTabs', 'demoToggle', 'providerList', 'settingsAgentList', 'modelInput', 'modelOptions',
+    'tempInput', 'tempValue', 'speedInput', 'themeSeg', 'backupKeys', 'exportBtn', 'importBtn', 'importFile', 'resetAllBtn',
+    'saveSettingsBtn', 'settingsVersion',
+    'agentModal', 'agentModalTitle', 'agentModalSub', 'agentPreview', 'agentEmoji', 'agentName', 'agentRole', 'agentColor',
+    'agentStage', 'agentProvider', 'agentModelSelect', 'agentCustomWrap', 'agentModelInput', 'agentModelHelp', 'agentSystem',
+    'saveAgentBtn', 'deleteAgentBtn',
+    'channelModal', 'channelTitle', 'channelEmoji', 'channelName', 'channelMode', 'saveChannelBtn',
+    'artifactModal', 'artifactKind', 'artifactTitle', 'artifactMeta', 'artifactBody', 'artifactCopyBtn', 'artifactDownloadBtn', 'artifactDeleteBtn',
+    'confirmModal', 'confirmTitle', 'confirmBody', 'confirmOk', 'confirmCancel',
+    'paletteModal', 'paletteInput', 'paletteList', 'toasts',
+    'attachBtn', 'attachFile', 'attachRow', 'dropHint', 'srLive', 'keyStorageSeg', 'proxyUrl', 'proxyToken', 'proxyApply',
+    'reviewToggle', 'memoryCard', 'memoryMeta', 'memoryClear', 'memoryBody',
+  ];
+  els = {};
+  ids.forEach((id) => { els[id] = document.getElementById(id); });
+  els.keyInputs = {};
+  els.baseInputs = {};
 
+  const mod = isMac ? '⌘' : 'Ctrl';
+  els.paletteKbd.textContent = `${mod} K`;
+  els.kbdMod.textContent = mod;
+  els.settingsVersion.textContent = `Agent War Room v${APP_VERSION}`;
+
+  fillModelOptions();
+  buildProviderCards();
+  els.speedInput.innerHTML = DEMO_SPEEDS.map((s) => `<option value="${s.value}">${esc(s.label)} (${s.value}×)</option>`).join('');
+  els.agentProvider.innerHTML = PROVIDERS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  els.agentStage.innerHTML = STAGES.map((s) => `<option value="${s.id}">${esc(s.name)} — ${esc(s.sub)}</option>`).join('');
+  bindStatic();
+
+  return {
+    els,
+    renderAll, renderChannels, renderAgents, renderHeader, renderTabs, renderConn, renderMessages,
+    renderInspector, renderClock, renderArtifacts, renderAgentStatus, renderMemo,
+    setView, setBusy, appendMessage, updateStreaming, endStreaming, refreshMessage, removeMessage,
+    toast, confirm: confirmDialog, openSettings, closeModal, openAgentModal, openChannelModal, openArtifact,
+    focusInput, setDraft, clearDraft, insertMention, setProviderResult, setTheme, openPalette,
+    toggleInspector, scrollBottom, renderAttachments, announce, fillModelOptions,
+  };
+}
+
+/* ================================================================== */
+/* STATIC BINDINGS                                                     */
+/* ================================================================== */
+function bindStatic() {
+  // drawer
+  els.menuBtn.addEventListener('click', openDrawer);
+  els.drawerClose.addEventListener('click', closeDrawer);
+  els.backdrop.addEventListener('click', () => { closeDrawer(); if (mq('(max-width:1280px)')) toggleInspector(false); });
+
+  els.paletteBtn.addEventListener('click', () => { closeDrawer(); openPalette(); });
+  els.addChannelBtn.addEventListener('click', () => { closeDrawer(); openChannelModal(); });
+  els.addAgentBtn.addEventListener('click', () => { closeDrawer(); H.onAddAgentClick?.(); });
+  els.addAgentBtn2.addEventListener('click', () => H.onAddAgentClick?.());
+  els.connCard.addEventListener('click', () => { closeDrawer(); H.onOpenSettings?.('conn'); });
+  els.settingsBtn.addEventListener('click', () => { closeDrawer(); H.onOpenSettings?.(); });
+
+  els.themeBtn.addEventListener('click', () => H.onThemeToggle?.());
+  els.inspectorBtn.addEventListener('click', () => toggleInspector());
+  els.inspectorClose.addEventListener('click', () => toggleInspector(false));
+  els.runbar.addEventListener('click', () => toggleInspector(true));
+  els.moreBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(els.moreMenu, els.moreBtn); });
+  els.moreMenu.addEventListener('keydown', (e) => {
+    const items = [...els.moreMenu.querySelectorAll('button')];
+    const i = items.indexOf(document.activeElement);
+    let to = null;
+    if (e.key === 'ArrowDown') to = items[(i + 1) % items.length];
+    if (e.key === 'ArrowUp') to = items[(i - 1 + items.length) % items.length];
+    if (e.key === 'Home') to = items[0];
+    if (e.key === 'End') to = items[items.length - 1];
+    if (to) { e.preventDefault(); to.focus(); }
+  });
+  els.moreMenu.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-menu]');
+    if (!b) return;
+    hideMenu(els.moreMenu);
+    const act = b.dataset.menu;
+    if (act === 'export') H.onExportChannel?.();
+    if (act === 'edit') openChannelModal(activeChannel());
+    if (act === 'clear') H.onClearChannel?.();
+    if (act === 'delete') H.onDeleteChannel?.();
+  });
+
+  // channel list & team list (delegation)
+  els.channelList.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ch]');
+    if (!b) return;
+    H.onSelectChannel?.(b.dataset.ch);
+    closeDrawer();
+  });
+  els.agentList.addEventListener('click', (e) => {
+    const edit = e.target.closest('[data-edit]');
+    if (edit) { e.stopPropagation(); closeDrawer(); H.onEditAgentClick?.(edit.dataset.edit); return; }
+    const pick = e.target.closest('[data-pick]');
+    if (pick) { const a = agentById(pick.dataset.pick); if (a) { H.onTab?.('chat'); insertMention(a.name); closeDrawer(); } }
+  });
+
+  // tabs
+  els.tabs.addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) H.onTab?.(t.dataset.tab); });
+  els.tabs.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const idx = TABS.findIndex((t) => t.id === S.view);
+    const next = TABS[(idx + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length];
+    H.onTab?.(next.id);
+    els.tabs.querySelector(`[data-tab="${next.id}"]`)?.focus();
+  });
+
+  // composer
+  els.promptInput.addEventListener('input', () => { autoGrow(); updateMentionFromCaret(); paintSend(); });
+  els.promptInput.addEventListener('keydown', onInputKeydown);
+  els.promptInput.addEventListener('click', updateMentionFromCaret);
+  // 포커스가 정말 입력창을 떠났을 때만 닫습니다(지연된 blur 타이머가 새로 연 메뉴를 닫지 않도록).
+  els.promptInput.addEventListener('blur', () => setTimeout(() => {
+    if (mention?.source === 'caret' && document.activeElement !== els.promptInput) hideMention();
+  }, 150));
+  els.sendBtn.addEventListener('click', submit);
+  els.attachBtn.addEventListener('click', () => els.attachFile.click());
+  els.attachFile.addEventListener('change', () => {
+    const files = [...(els.attachFile.files || [])];
+    els.attachFile.value = '';
+    if (files.length) H.onAttach?.(files);
+  });
+  els.attachRow.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-unattach]');
+    if (x) H.onRemoveAttach?.(Number(x.dataset.unattach));
+  });
+  let dragDepth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  els.composer.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth += 1; els.dropHint.hidden = false; els.inputShell.classList.add('dragging'); });
+  els.composer.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  els.composer.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { els.dropHint.hidden = true; els.inputShell.classList.remove('dragging'); } });
+  els.composer.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    els.dropHint.hidden = true;
+    els.inputShell.classList.remove('dragging');
+    H.onAttach?.([...e.dataTransfer.files]);
+  });
+  els.promptInput.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); H.onAttach?.(files); }
+  });
+  els.stopBtn.addEventListener('click', () => H.onStop?.());
+  els.mentionBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (mention?.source === 'button') { hideMention(); return; }
+    openMention('button');
+  });
+  els.mentionMenu.addEventListener('mousedown', (e) => {
+    const item = e.target.closest('[data-mi]');
+    if (!item) return;
+    e.preventDefault();
+    applyMention(Number(item.dataset.mi));
+  });
+
+  // messages
+  els.messages.addEventListener('scroll', onMessagesScroll, { passive: true });
+  els.jumpBtn.addEventListener('click', () => scrollBottom(true, true));
+  els.messages.addEventListener('click', (e) => {
+    const copyCode = e.target.closest('[data-code-copy]');
+    if (copyCode) {
+      const code = copyCode.closest('.code')?.querySelector('pre code')?.textContent || '';
+      H.onCopy?.(code);
+      return;
+    }
+    const sample = e.target.closest('[data-sample]');
+    if (sample) { setDraft(sample.dataset.prompt); return; }
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const act = btn.dataset.act;
+    if (act === 'copy') H.onCopy?.('', id);
+    if (act === 'download') H.onDownload?.(id);
+    if (act === 'open') H.onOpenArtifactById?.(btn.dataset.art);
+    if (act === 'rerun') H.onRerun?.();
+    if (act === 'settings') H.onOpenSettings?.('conn');
+    if (act === 'reply') insertMention(btn.dataset.name);
+  });
+
+  // workroom
+  els.artifactSearch.addEventListener('input', () => { artifactQuery = els.artifactSearch.value.trim().toLowerCase(); renderArtifacts(S); });
+  els.scopeSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-scope]');
+    if (!b) return;
+    artifactScope = b.dataset.scope;
+    els.scopeSeg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    renderArtifacts(S);
+  });
+  els.artifactGrid.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-artifact]');
+    if (card) H.onOpenArtifactById?.(card.dataset.artifact);
+  });
+
+  // team status
+  els.resetUsageBtn.addEventListener('click', () => H.onResetUsage?.());
+  els.agentCards.addEventListener('click', (e) => {
+    const ed = e.target.closest('[data-editagent]');
+    if (ed) { H.onEditAgentClick?.(ed.dataset.editagent); return; }
+    const m = e.target.closest('[data-mention]');
+    if (m) { H.onTab?.('chat'); insertMention(m.dataset.mention); }
+  });
+  els.agentCards.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-switch]');
+    if (!sel) return;
+    if (sel.value === '__custom__') { sel.value = sel.dataset.current; H.onEditAgentClick?.(sel.dataset.switch); return; }
+    H.onQuickModel?.(sel.dataset.switch, sel.value);
+  });
+
+  // memo
+  const memoInput = () => { memoDirty = true; paintMemoState(); };
+  els.memoBrief.addEventListener('input', memoInput);
+  els.memoRules.addEventListener('input', memoInput);
+  els.saveMemoBtn.addEventListener('click', saveMemo);
+  els.memoryClear.addEventListener('click', () => H.onClearMemory?.());
+
+  // modals (generic)
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.dataset.close)));
+  document.querySelectorAll('.modal').forEach((m) => m.addEventListener('mousedown', (e) => { if (e.target === m) closeModal(m.id); }));
+
+  // settings
+  els.settingsTabs.addEventListener('click', (e) => { const b = e.target.closest('[data-stab]'); if (b) setSettingsTab(b.dataset.stab); });
+  els.saveSettingsBtn.addEventListener('click', () => H.onSaveSettings?.(readSettingsForm()));
+  els.resetAllBtn.addEventListener('click', () => H.onResetAll?.());
+  els.exportBtn.addEventListener('click', () => H.onExportBackup?.(els.backupKeys.checked));
+  els.importBtn.addEventListener('click', () => els.importFile.click());
+  els.importFile.addEventListener('change', async () => {
+    const f = els.importFile.files?.[0];
+    if (!f) return;
+    const text = await f.text();
+    els.importFile.value = '';
+    H.onImportBackup?.(text);
+  });
+  els.tempInput.addEventListener('input', () => { els.tempValue.textContent = Number(els.tempInput.value).toFixed(1); });
+  els.keyStorageSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-keystore]');
+    if (b) setRadio(els.keyStorageSeg, b);
+  });
+  els.proxyApply.addEventListener('click', () => {
+    const url = els.proxyUrl.value.trim().replace(/\/+$/, '');
+    const token = els.proxyToken.value.trim();
+    if (!/^https?:\/\//.test(url)) { toast('프록시 주소는 https:// 로 시작해야 합니다', 'err'); return; }
+    if (!token) { toast('접근 토큰을 입력하세요', 'err'); return; }
+    PROVIDERS.forEach((p) => {
+      els.baseInputs[p.id].value = `${url}/${p.id}`;
+      els.keyInputs[p.id].value = token;
+      paintProviderState(p.id);
+      setProviderResult(p.id, '프록시 적용됨 — 연결 테스트로 확인하세요', null);
+    });
+    els.providerList.querySelectorAll('.prov-adv').forEach((d) => { d.open = true; });
+    toast('프록시를 적용했습니다 · 저장을 눌러 확정하세요', 'info');
+  });
+  // 라디오 그룹 방향키 이동(모드 선택·키 보관·테마)
+  document.addEventListener('keydown', (e) => {
+    const group = e.target.closest?.('[role="radiogroup"]');
+    if (!group || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const items = [...group.querySelectorAll('[role="radio"]')];
+    const i = items.indexOf(e.target.closest('[role="radio"]'));
+    if (i < 0) return;
+    e.preventDefault();
+    const next = items[(i + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+    next.focus();
+    next.click();
+  });
+  els.themeSeg.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-theme-opt]');
+    if (!b) return;
+    els.themeSeg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    previewTheme = b.dataset.themeOpt;
+    setTheme(previewTheme);
+  });
+  els.providerList.addEventListener('click', (e) => {
+    const rev = e.target.closest('[data-reveal]');
+    if (rev) {
+      const inp = els.keyInputs[rev.dataset.reveal];
+      const on = inp.type === 'password';
+      inp.type = on ? 'text' : 'password';
+      rev.textContent = on ? '숨기기' : '보기';
+      return;
+    }
+    const test = e.target.closest('[data-test]');
+    if (test) {
+      const pid = test.dataset.test;
+      H.onTestKey?.({ provider: pid, apiKey: els.keyInputs[pid].value.trim(), baseUrl: els.baseInputs[pid].value.trim() });
+    }
+  });
+  els.providerList.addEventListener('input', (e) => { if (e.target.dataset.key) paintProviderState(e.target.dataset.key); });
+  els.settingsAgentList.addEventListener('change', (e) => {
+    const row = e.target.closest('[data-agent-row]');
+    if (!row) return;
+    if (e.target.matches('[data-field="provider"]')) {
+      row.querySelector('[data-field="model"]').innerHTML = modelOptionsForProvider(e.target.value, '');
+      toggleRowCustom(row);
+    } else if (e.target.matches('[data-field="model"]')) toggleRowCustom(row);
+  });
+
+  // agent modal
+  els.agentProvider.addEventListener('change', () => fillAgentModelSelect(els.agentProvider.value, ''));
+  els.agentModelSelect.addEventListener('change', () => {
+    const custom = els.agentModelSelect.value === '__custom__';
+    els.agentCustomWrap.hidden = !custom;
+    paintAgentModelHelp();
+    if (custom) els.agentModelInput.focus();
+  });
+  els.agentModelInput.addEventListener('input', paintAgentModelHelp);
+  const paintPreview = () => {
+    els.agentPreview.textContent = els.agentEmoji.value.trim() || '🤖';
+    els.agentPreview.style.setProperty('--c', safeColor(els.agentColor.value));
+  };
+  els.agentEmoji.addEventListener('input', paintPreview);
+  els.agentColor.addEventListener('input', paintPreview);
+  els.saveAgentBtn.addEventListener('click', () => H.onSaveAgent?.(readAgentForm()));
+  els.deleteAgentBtn.addEventListener('click', () => H.onDeleteAgent?.(els.agentModal.dataset.editing));
+
+  // channel modal
+  els.channelMode.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mode]');
+    if (!b) return;
+    setRadio(els.channelMode, b);
+  });
+  els.saveChannelBtn.addEventListener('click', () => H.onSaveChannel?.(readChannelForm()));
+  els.channelName.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); els.saveChannelBtn.click(); } });
+
+  // artifact modal
+  els.artifactCopyBtn.addEventListener('click', () => H.onCopyArtifact?.(currentArtifact));
+  els.artifactDownloadBtn.addEventListener('click', () => H.onDownloadArtifact?.(currentArtifact));
+  els.artifactDeleteBtn.addEventListener('click', () => H.onDeleteArtifact?.(currentArtifact));
+  els.artifactBody.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-code-copy]');
+    if (c) H.onCopy?.(c.closest('.code')?.querySelector('pre code')?.textContent || '');
+  });
+
+  // palette
+  els.paletteInput.addEventListener('input', () => { palette.index = 0; paintPalette(); });
+  els.paletteInput.addEventListener('keydown', onPaletteKey);
+  els.paletteList.addEventListener('mousemove', (e) => {
+    const it = e.target.closest('[data-pi]');
+    if (it && Number(it.dataset.pi) !== palette.index) { palette.index = Number(it.dataset.pi); markPalette(); }
+  });
+  els.paletteList.addEventListener('click', (e) => { const it = e.target.closest('[data-pi]'); if (it) runPalette(Number(it.dataset.pi)); });
+
+  // global
+  document.addEventListener('click', (e) => {
+    if (!els.moreMenu.hidden && !e.target.closest('#moreMenu')) hideMenu(els.moreMenu);
+    if (mention?.source === 'button' && !e.target.closest('#mentionMenu') && !e.target.closest('#mentionBtn')) hideMention();
+  });
+  document.addEventListener('keydown', onGlobalKey);
+  window.addEventListener('resize', () => { hideMention(); hideMenu(els.moreMenu); });
+}
+
+/* ================================================================== */
+/* GLOBAL KEYS                                                         */
+/* ================================================================== */
+function topModal() {
+  const open = [...document.querySelectorAll('.modal:not([hidden])')];
+  return open[open.length - 1] || null;
+}
+
+function onGlobalKey(e) {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (!els.paletteModal.hidden) closeModal('paletteModal'); else openPalette();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 's' && S?.view === 'memo' && !topModal()) {
+    e.preventDefault();
+    saveMemo();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (mention) { hideMention(); return; }
+    if (!els.moreMenu.hidden) { hideMenu(els.moreMenu); els.moreBtn.focus(); return; }
+    const m = topModal();
+    if (m) { closeModal(m.id); return; }
+    if (els.sidebar.classList.contains('open')) { closeDrawer(); return; }
+    if (mq('(max-width:1280px)') && els.app.classList.contains('insp-open')) { toggleInspector(false); return; }
+    if (document.activeElement === els.promptInput && !els.stopBtn.hidden) H.onStop?.();
+    return;
+  }
+  if (e.key === 'Tab') {
+    const m = topModal();
+    if (m) trapFocus(e, m);
+    return;
+  }
+  if (e.key === '/' && !mod && !topModal() && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) {
+    if (S?.view !== 'chat') H.onTab?.('chat');
+    e.preventDefault();
+    focusInput();
+  }
+}
+
+function trapFocus(e, modal) {
+  const f = [...modal.querySelectorAll('button,input,select,textarea,a[href],[tabindex]:not([tabindex="-1"])')]
+    .filter((x) => !x.disabled && x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0];
+  const last = f[f.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+/* ================================================================== */
+/* RENDER ALL                                                          */
+/* ================================================================== */
+function renderAll(state) {
+  S = state;
+  setTheme(state.settings.theme);
+  renderChannels(state);
+  renderAgents(state);
+  renderConn(state.settings);
+  renderHeader(state);
+  renderTabs(state);
+  renderMessages(state);
+  renderInspector(activeChannel());
+  renderArtifacts(state);
+  renderAgentStatus(state);
+  renderMemo(state);
+  paintSend();
+}
+
+/* ---------------- 사이드바 ---------------- */
+export function renderChannels(state) {
+  S = state;
+  els.channelList.innerHTML = state.channels.map((c) => {
+    const mode = MODE_INFO[c.mode] || MODE_INFO.ops;
+    const arts = (c.artifacts || []).length;
+    const on = c.id === state.activeChannelId;
+    const right = c._busy
+      ? '<span class="ch-spin" title="작업 중"></span>'
+      : arts ? `<span class="ch-badge" title="산출물 ${arts}개">${arts}</span>` : `<span class="ch-mode">${esc(mode.label)}</span>`;
+    return `<button type="button" class="ch-item${on ? ' on' : ''}" data-ch="${esc(c.id)}" ${on ? 'aria-current="page"' : ''} title="${esc(mode.desc)}">
+      <span class="ch-emoji" aria-hidden="true">${esc(c.emoji || '💬')}</span>
+      <span class="ch-name">${esc(c.name)}</span>${right}</button>`;
+  }).join('');
+}
+
+export function renderAgents(state) {
+  S = state;
+  const lid = leadId();
+  els.teamCount.textContent = state.agents.length;
+  els.agentList.innerHTML = state.agents.map((a) => {
+    const model = a.model || state.settings.model;
+    return `<div class="tm" data-agent="${esc(a.id)}">
+      <button type="button" class="tm-main" data-pick="${esc(a.id)}" title="@${esc(a.name)} 지목 · ${esc(model)}" aria-label="${esc(a.name)} 지목 — ${esc(a.roleKo || '')}${a._busy ? ', 작성 중' : ''}">
+        ${avatar(a, '', { status: true, busy: a._busy })}
+        <span class="tm-met">
+          <span class="tm-name"><span>${esc(a.name)}</span>${a.id === lid ? '<span class="lead-tag">LEAD</span>' : ''}</span>
+          <span class="tm-role${a._busy ? ' busy' : ''}">${a._busy ? '작성 중…' : esc(a.roleKo || a.role || '')}</span>
+        </span>
+      </button>
+      <button type="button" class="tm-edit" data-edit="${esc(a.id)}" aria-label="${esc(a.name)} 편집" title="편집">${icon('edit')}</button>
+    </div>`;
+  }).join('');
+}
+
+export function renderConn(settings) {
+  const connected = PROVIDERS.filter((p) => hasKey(settings, p.id));
+  const demo = settings.demo || !connected.length;
+  els.connCard.classList.toggle('live', !demo);
+  els.connTitle.textContent = demo ? '데모 모드' : '라이브 연결';
+  els.connSub.textContent = demo
+    ? (connected.length ? `키 ${connected.length}개 저장됨 · 데모 켜짐` : 'API 키 없이 체험 중 · 연결하기')
+    : `${connected.map((p) => p.short).join(' · ')} · 기본 ${settings.model}`;
+  els.hintRight.textContent = demo ? 'DEMO' : `${providerById(providerOfModel(settings.model)).short} · ${settings.model}`;
+}
+
+/* ---------------- 상단 ---------------- */
+export function renderHeader(state) {
+  S = state;
+  const ch = activeChannel();
+  if (!ch) return;
+  const mode = MODE_INFO[ch.mode] || MODE_INFO.ops;
+  els.roomEmoji.textContent = ch.emoji || '💬';
+  els.roomTitle.textContent = ch.name;
+  els.modeBadge.textContent = mode.label;
+  els.modeHint.textContent = mode.desc;
+  const busy = !!ch._busy;
+  const last = ch.lastRun;
+  const idle = last ? `최근 실행 ${last.status === 'done' ? '완료' : last.status === 'aborted' ? '중지' : '오류'} · ${new Date(last.endedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}` : '대기 중';
+  els.roomSub.textContent = busy ? (ch._status || '작업 중…') : `${state.agents.length}명 참여 · ${idle}`;
+  els.liveDot.className = `live-dot ${busy ? 'busy' : 'idle'}`;
+  document.title = busy ? `● ${ch.name} — Agent War Room` : `${ch.name} — Agent War Room`;
+}
+
+export function renderTabs(state) {
+  S = state;
+  const ch = activeChannel();
+  const arts = (ch?.artifacts || []).length;
+  const memo = !!(ch?.memo?.brief || ch?.memo?.rules);
+  els.tabs.innerHTML = TABS.map((t) => {
+    const on = state.view === t.id;
+    let extra = '';
+    if (t.id === 'workroom' && arts) extra = `<span class="badge">${arts}</span>`;
+    if (t.id === 'memo' && memo) extra = '<span class="dot" aria-label="내용 있음"></span>';
+    const panel = { chat: 'viewChat', workroom: 'viewWorkroom', agents: 'viewAgents', memo: 'viewMemo' }[t.id];
+    return `<button type="button" role="tab" id="tab-${t.id}" aria-controls="${panel}" class="view-tab" data-tab="${t.id}" aria-selected="${on}" tabindex="${on ? 0 : -1}" title="${esc(t.hint)}">${icon(t.icon)}<span>${esc(t.name)}</span>${extra}</button>`;
+  }).join('');
+}
+
+export function setView(id) {
+  const map = { chat: els.viewChat, workroom: els.viewWorkroom, agents: els.viewAgents, memo: els.viewMemo };
+  Object.entries(map).forEach(([k, node]) => { node.hidden = k !== id; });
+  els.tabs.querySelectorAll('[data-tab]').forEach((b) => {
+    const on = b.dataset.tab === id;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
+  if (id === 'chat' && els.messages.querySelector('.thread')) scrollBottom(true);
+  hideMention();
+}
+
+/* ================================================================== */
+/* MESSAGES                                                            */
+/* ================================================================== */
+export function renderMessages(state) {
+  S = state;
+  const ch = activeChannel();
+  if (!ch) return;
+  nodeMap.clear();
+  pending.clear();
+  const box = els.messages;
+  box.innerHTML = '';
+  stick = true;
+  els.jumpBtn.hidden = true;
+
+  if (!ch.messages.length) { box.appendChild(emptyState(ch)); box.scrollTop = 0; return; }
+  const thread = document.createElement('div');
+  thread.className = 'thread';
+  ch.messages.forEach((m) => thread.appendChild(buildMessage(m, { anim: false })));
+  box.appendChild(thread);
+  scrollBottom(true);
+}
+
+function emptyState(ch) {
+  const mode = MODE_INFO[ch.mode] || MODE_INFO.ops;
+  const samples = SAMPLE_PROMPTS[ch.mode] || SAMPLE_PROMPTS.ops;
+  const starters = [...samples];
+  if (ch.mode === 'ops') PRESETS.forEach((p) => { if (!starters.some((s) => s.prompt === p.prompt)) starters.push({ emoji: p.emoji, title: p.title, desc: p.desc, prompt: p.prompt }); });
+  const flows = {
+    ops: ['계획', '배분', '순차 실행', '검수', '종합'],
+    board: ['프레임', '전원 동시 발상', '3개로 압축'],
+    lounge: ['바로 짧게 답변'],
+  }[ch.mode] || [];
+  const agents = S.agents;
+  const box = document.createElement('div');
+  box.className = 'empty';
+  box.innerHTML = `
+    <div class="empty-mark" aria-hidden="true">${esc(ch.emoji || '💬')}</div>
+    <h2>${esc(ch.name)}</h2>
+    <p>${esc(ch.welcome || mode.desc)}</p>
+    <div class="flow" aria-label="진행 방식">${flows.map((f, i) => `${i ? `<span class="flow-arrow">${icon('chev')}</span>` : ''}<span class="flow-step"><b>${i + 1}</b>${esc(f)}</span>`).join('')}</div>
+    <div class="team-row">${agents.slice(0, 10).map((a) => avatar(a)).join('')}</div>
+    <div class="team-row-note">${agents.length}명 참여 · ${esc(agents.map((a) => a.name).slice(0, 4).join(', '))}${agents.length > 4 ? ' 외' : ''}</div>
+    <div class="starters-label">이렇게 시작해 보세요</div>
+    <div class="starters">${starters.slice(0, 4).map((p) => `
+      <button type="button" class="starter" data-sample data-prompt="${esc(p.prompt)}">
+        <span class="starter-ico" aria-hidden="true">${esc(p.emoji)}</span>
+        <span class="starter-txt"><b>${esc(p.title)}</b><small>${esc(p.desc)}</small></span>
+      </button>`).join('')}</div>`;
+  return box;
+}
+
+function ensureThread() {
+  const box = els.messages;
+  box.querySelector('.empty')?.remove();
+  let thread = box.querySelector('.thread');
+  if (!thread) { thread = document.createElement('div'); thread.className = 'thread'; box.appendChild(thread); }
+  return thread;
+}
+
+function typingHtml(a) {
+  return `<span class="typing" style="--c:${safeColor(a.color)}"><span class="dots"><i></i><i></i><i></i></span>${esc(a.name)} 작성 중…</span>`;
+}
+
+function bodyHtml(m, a) {
+  if (m.streaming && !String(m.text || '').trim()) return typingHtml(a);
+  if (!String(m.text || '').trim()) return `<span style="color:var(--text-3)">${m.interrupted ? '중지되어 응답이 없습니다.' : '응답을 받지 못했습니다.'}</span>`;
+  return renderMarkdown(m.text, { agents: S.agents });
+}
+
+function buildMessage(m, { anim = true } = {}) {
+  const id = m.id || `m_${Math.random().toString(36).slice(2)}`;
+  const node = document.createElement('div');
+  node.dataset.id = id;
+  if (!anim) node.style.animation = 'none';
+
+  if (m.role === 'user') {
+    node.className = 'msg user';
+    const files = (m.attachments || []).map((f) => `<span class="file-chip">${icon('clip')}<span>${esc(f.name)}</span><small>${(f.chars || 0).toLocaleString()}자</small></span>`).join('');
+    node.innerHTML = `<div class="msg-main"><div class="msg-body md">${m.text ? renderMarkdown(m.text, { agents: S.agents }) : '<p>첨부 파일을 검토해 주세요.</p>'}</div>${files ? `<div class="msg-files">${files}</div>` : ''}</div>`;
+  } else if (m.role === 'notice') {
+    const level = m.level || 'error';
+    node.className = `notice ${level}`;
+    node.setAttribute('role', level === 'error' ? 'alert' : 'status');
+    const extra = m.retry
+      ? `<button type="button" class="act" data-act="rerun">${icon('refresh')}<span>다시 시도</span></button>`
+      : m.fix === 'settings' ? `<button type="button" class="act" data-act="settings">${icon('key')}<span>설정 열기</span></button>` : '';
+    node.innerHTML = `${icon(level === 'info' ? 'info' : 'warn')}<div class="notice-txt">${esc(m.text)}</div>${extra}`;
+  } else {
+    const a = agentById(m.agentId) || FALLBACK_AGENT;
+    const kind = m.kind || 'msg';
+    const model = m.model || a.model || '';
+    const provider = model ? providerById(providerOfModel(model)) : null;
+    node.className = `msg agent ${kind}${m.streaming ? ' streaming' : ''}${m.revision ? ' revision' : ''}`;
+    node.setAttribute('aria-busy', m.streaming ? 'true' : 'false');
+    node.style.setProperty('--c', safeColor(a.color));
+    const flags = [
+      kind === 'plan' ? '<span class="flag plan">계획</span>' : '',
+      m.revision ? '<span class="flag rev">수정본</span>' : '',
+      m.interrupted ? '<span class="flag stop">중지됨</span>' : '',
+      m.failed ? '<span class="flag fail">실패</span>' : '',
+    ].join('');
+    const head = `<div class="msg-head">
+        <span class="msg-name">${esc(a.name)}</span>
+        <span class="msg-role">${esc(a.roleKo || a.role || '')}</span>
+        ${model ? `<span class="model-chip" title="${esc(provider?.name || '')}"><i style="background:${provider?.color || '#888'}"></i>${esc(model)}</span>` : ''}
+        ${flags}
+        ${!m.streaming && String(m.text || '').trim() ? `<span class="msg-tools">
+          <button type="button" data-act="copy" data-id="${esc(id)}" aria-label="${esc(a.name)}의 답변 복사" title="복사">${icon('copy')}</button>
+          <button type="button" data-act="reply" data-name="${esc(a.name)}" aria-label="@${esc(a.name)} 지목해서 이어 묻기" title="@${esc(a.name)}에게 이어 묻기">${icon('reply')}</button>
+        </span>` : ''}
+        <time class="msg-time" datetime="${new Date(m.ts || Date.now()).toISOString()}">${time(m.ts)}</time>
+      </div>`;
+    const body = `<div class="msg-body md">${bodyHtml(m, a)}</div>`;
+    node.innerHTML = `${avatar(a)}<div class="msg-main">${head}${kind === 'final' ? resultCard(m, body) : body}</div>`;
+  }
+  nodeMap.set(id, node);
+  return node;
+}
+
+function resultCard(m, body) {
+  const st = m.stats;
+  const done = !m.streaming;
+  const title = m.title || (done ? '최종 결과물' : '최종 결과물 작성 중…');
+  const stats = st ? `<span class="result-stats">
+      <span title="소요 시간">${icon('clock')}${dur(st.ms)}</span>
+      <span title="입력/출력 토큰">${icon('bolt')}${nfmt((st.in || 0) + (st.out || 0))} tok</span>
+      <span title="추정 비용">${icon('coins')}${usd(st.cost || 0)}</span>
+    </span>` : '';
+  const foot = done && String(m.text || '').trim() ? `<div class="result-foot">
+      <button type="button" class="act" data-act="copy" data-id="${esc(m.id)}" aria-label="복사" title="복사">${icon('copy')}<span>복사</span></button>
+      <button type="button" class="act" data-act="download" data-id="${esc(m.id)}" aria-label="마크다운 다운로드" title=".md 다운로드">${icon('download')}<span>.md</span></button>
+      ${m.artifactId ? `<button type="button" class="act" data-act="open" data-art="${esc(m.artifactId)}" aria-label="산출물 보기" title="산출물 보기">${icon('stack')}<span>산출물 보기</span></button>` : ''}
+      <button type="button" class="act" data-act="rerun" aria-label="다시 실행" title="같은 요청으로 다시 실행">${icon('refresh')}<span>다시 실행</span></button>
+      ${stats}
+    </div>` : '';
+  return `<div class="result">
+    <div class="result-head"><span class="result-ico">${icon('sparkle')}</span>
+      <div class="result-title"><b>${esc(title)}</b><small>${done ? (m.artifactId ? '최종 결과물 · 산출물에 저장됨' : '최종 결과물') : '대장이 팀원 결과를 종합하고 있습니다'}</small></div>
+    </div>
+    ${body}
+    ${foot}
+  </div>`;
+}
+
+export function appendMessage(m) {
+  const thread = ensureThread();
+  const node = buildMessage(m);
+  thread.appendChild(node);
+  scrollBottom();
+  return node;
+}
+
+/** 스트리밍 텍스트 반영 — 메시지 id 단위로 모아 한 프레임에 그립니다(병렬 말풍선 안전). */
+export function updateStreaming(m) {
+  if (!nodeMap.has(m.id)) return;
+  pending.set(m.id, m);
+  if (raf) return;
+  raf = requestAnimationFrame(() => {
+    raf = 0;
+    pending.forEach((msg, id) => {
+      const node = nodeMap.get(id);
+      const body = node?.isConnected && node.querySelector('.msg-body');
+      if (body) body.innerHTML = bodyHtml(msg, agentById(msg.agentId) || FALLBACK_AGENT);
+    });
+    pending.clear();
+    scrollBottom();
+  });
+}
+
+/** 스트리밍 종료 — 노드를 확정 상태로 다시 만듭니다(결과물 카드의 액션·통계 포함). */
+export function endStreaming(m) {
+  pending.delete(m.id);
+  refreshMessage(m);
+  scrollBottom();
+}
+
+export function refreshMessage(m) {
+  const old = nodeMap.get(m.id);
+  if (!old || !old.isConnected) return;
+  const fresh = buildMessage(m, { anim: false });
+  old.replaceWith(fresh);
+  scrollBottom(); // 맨 아래를 보고 있던 경우에만 따라 내려갑니다(카드가 커져도 버튼이 가려지지 않게)
+}
+
+export function removeMessage(id) {
+  nodeMap.get(id)?.remove();
+  nodeMap.delete(id);
+}
+
+/* ---------------- 스크롤 ---------------- */
+function onMessagesScroll() {
+  const b = els.messages;
+  stick = b.scrollHeight - b.scrollTop - b.clientHeight < 90;
+  els.jumpBtn.hidden = stick || !b.querySelector('.thread');
+}
+
+export function scrollBottom(force = false, smooth = false) {
+  const b = els.messages;
+  if (!force && !stick) { els.jumpBtn.hidden = false; return; }
+  stick = true;
+  els.jumpBtn.hidden = true;
+  if (smooth) b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' });
+  else b.scrollTop = b.scrollHeight;
+}
+
+/* ================================================================== */
+/* INSPECTOR                                                           */
+/* ================================================================== */
+const STATE_LABEL = { idle: '대기', running: '진행 중', done: '완료', error: '오류', aborted: '중지됨' };
+
+function runStatus(ch) {
+  if (ch?._busy) return 'running';
+  return ch?.lastRun?.status || 'idle';
+}
+
+export function renderInspector(ch) {
+  if (!ch) return;
+  const stages = ch.stages || {};
+  const done = STAGES.filter((s) => stages[s.id] === 'done').length;
+  const pct = Math.round((done / STAGES.length) * 100);
+  const active = STAGES.filter((s) => stages[s.id] === 'active');
+  const status = runStatus(ch);
+
+  els.runState.textContent = STATE_LABEL[status];
+  els.runState.className = `state-pill ${status}`;
+  els.stageHeadValue.textContent = active.length
+    ? `${active.map((s) => s.name).join(' · ')} 진행 중`
+    : status === 'idle' ? '대기 중' : status === 'done' ? '모든 단계 완료' : STATE_LABEL[status];
+  els.stagePct.textContent = `${pct}%`;
+  els.progressBar.style.width = `${pct}%`;
+
+  els.stageList.innerHTML = STAGES.map((s) => {
+    const st = stages[s.id] || 'idle';
+    return `<div class="pl ${st}" title="${esc(s.sub)}"><div class="pl-bar"></div><div class="pl-name">${esc(s.name)}</div></div>`;
+  }).join('');
+
+  // 담당 배분
+  const plan = ch.plan || [];
+  els.planFlow.innerHTML = plan.length
+    ? (ch.planParallel ? `${icon('par')}동시 진행` : `${icon('seq')}순차 진행`)
+    : '';
+  if (!plan.length) {
+    els.planSteps.innerHTML = '<div class="plan-empty">아직 배분된 일이 없습니다.<br />메시지를 보내면 대장이 계획을 세웁니다.</div>';
+  } else {
+    const label = { idle: '대기', active: '진행', done: '완료', error: '실패' };
+    els.planSteps.innerHTML = plan.map((p) => {
+      const a = agentById(p.agentId) || { ...FALLBACK_AGENT, name: p.agentId };
+      const meta = [p.model, p.ms ? dur(p.ms) : '', (p.in || p.out) ? `${nfmt((p.in || 0) + (p.out || 0))} tok` : ''].filter(Boolean).join(' · ');
+      return `<div class="pi ${p.status || 'idle'}${p.revision ? ' rev' : ''}">
+        ${avatar(a, 'sm')}
+        <div><div class="pi-name">${esc(a.name)}${p.revision ? '<span class="flag rev">수정</span>' : ''}</div><div class="pi-task">${esc(p.task || '')}</div>${meta ? `<div class="pi-meta">${esc(meta)}</div>` : ''}</div>
+        <span class="pi-st">${label[p.status || 'idle']}</span>
+      </div>`;
+    }).join('');
+  }
+
+  // 이번 실행
+  const run = ch._run || ch.lastRun;
+  const rs = (k, v) => `<div class="rs"><div class="rs-k">${k}</div><div class="rs-v">${v}</div></div>`;
+  els.runStats.innerHTML = run
+    ? rs('호출', run.calls || 0) + rs('토큰', nfmt((run.in || 0) + (run.out || 0))) + rs('추정 비용', usd(run.cost || 0)) + rs('참여', `${run.agents || Object.keys(run.byAgent || {}).length || 0}명`)
+    : rs('호출', 0) + rs('토큰', 0) + rs('추정 비용', usd(0)) + rs('참여', '0명');
+
+  // 채널 메타
+  const mode = MODE_INFO[ch.mode] || MODE_INFO.ops;
+  els.channelMeta.innerHTML = `
+    <span class="cm">모드<b>${esc(mode.label)}</b></span>
+    <span class="cm">메시지<b>${ch.messages.length}</b></span>
+    <span class="cm">산출물<b>${(ch.artifacts || []).length}</b></span>
+    <span class="cm">누적 호출<b>${ch.usage?.calls || 0}</b></span>
+    ${ch.memory ? `<span class="cm">팀 기억<b>대화 ${ch.memory.count || 0}개 요약</b></span>` : ''}`;
+
+  // runbar (태블릿·모바일)
+  els.runbar.classList.toggle('busy', status === 'running');
+  els.runbarState.textContent = status === 'running'
+    ? (ch._status || `${active.map((s) => s.name).join(' · ') || '작업'} 진행 중`)
+    : status === 'idle' ? '실행 현황 · 대기 중' : `실행 현황 · ${STATE_LABEL[status]}`;
+  els.runbarFill.style.width = `${pct}%`;
+  els.runbarPct.textContent = `${pct}%`;
+  renderClock(ch);
+}
+
+export function renderClock(ch) {
+  if (!ch) return;
+  let ms = 0;
+  if (ch._run) ms = Date.now() - ch._run.startedAt;
+  else if (ch.lastRun) ms = ch.lastRun.ms || 0;
+  els.runClock.innerHTML = `${icon('clock')}${dur(ms)}`;
+}
+
+export function toggleInspector(force, { silent = false } = {}) {
+  const open = typeof force === 'boolean' ? force : !els.app.classList.contains('insp-open');
+  els.app.classList.toggle('insp-open', open);
+  els.inspectorBtn.classList.toggle('on', open);
+  els.inspectorBtn.setAttribute('aria-expanded', String(open));
+  const overlay = mq('(max-width:1280px)');
+  els.backdrop.hidden = !(open && overlay) && !els.sidebar.classList.contains('open');
+  if (!silent) H.onInspectorToggle?.(open, overlay);
+}
+
+/* ================================================================== */
+/* ARTIFACTS                                                           */
+/* ================================================================== */
+function artifactList() {
+  const ch = activeChannel();
+  const list = [];
+  S.channels.forEach((c) => {
+    if (artifactScope === 'this' && c.id !== ch?.id) return;
+    (c.artifacts || []).forEach((a) => list.push({ ...a, channelId: c.id, channelName: c.name, channelEmoji: c.emoji }));
+  });
+  list.sort((a, b) => b.createdAt - a.createdAt);
+  if (!artifactQuery) return list;
+  return list.filter((a) => `${a.title}\n${a.text}`.toLowerCase().includes(artifactQuery));
+}
+
+function previewOf(text) {
+  return String(text || '')
+    .split('\n')
+    .filter((l) => !/^\s*\|?[\s:|-]{3,}\|?[\s:|-]*$/.test(l))
+    .join('\n')
+    .replace(/^#{1,6}\s*최종 결과물\s*/m, '')
+    .replace(/[#>*`]/g, '')
+    .replace(/\|/g, ' · ')
+    .replace(/\n{2,}/g, '\n')
+    .trim()
+    .slice(0, 260);
+}
+
+export function renderArtifacts(state) {
+  if (!state) return;
+  S = state;
+  const ch = activeChannel();
+  const list = artifactList();
+  const totalHere = (ch?.artifacts || []).length;
+  els.workroomSub.textContent = artifactScope === 'this'
+    ? `${ch?.emoji || ''} ${ch?.name || ''} · ${totalHere}개 · 대장이 최종 결과물을 내면 자동으로 쌓입니다.`
+    : `전체 채널 · ${S.channels.reduce((n, c) => n + (c.artifacts || []).length, 0)}개`;
+
+  if (!list.length) {
+    els.artifactGrid.innerHTML = `<div class="ar-empty">${icon('stack')}<b>${artifactQuery ? '검색 결과가 없습니다' : '아직 산출물이 없습니다'}</b>
+      <span>${artifactQuery ? '다른 검색어를 입력해 보세요.' : '지휘실이나 대회의실에서 요청하면 대장의 최종 결과물이 여기에 자동 저장됩니다.'}</span></div>`;
+    return;
+  }
+  els.artifactGrid.innerHTML = list.map((a) => {
+    const ag = agentById(a.agentId) || FALLBACK_AGENT;
+    const kind = a.kind === 'code' ? 'CODE' : 'DOC';
+    return `<button type="button" class="artifact" data-artifact="${esc(a.id)}">
+      <div class="ar-top"><span class="kind-tag ${esc(a.kind)}">${kind}</span><span class="ar-time">${new Date(a.createdAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })} ${time(a.createdAt)}</span></div>
+      <h3>${esc(a.title)}</h3>
+      <div class="ar-prev">${esc(previewOf(a.text))}</div>
+      <div class="ar-foot">${avatar(ag, 'xs')}<span>${esc(ag.name)}</span><span class="sep">·</span><span>${esc(a.channelEmoji || '')} ${esc(a.channelName || '')}</span></div>
+    </button>`;
+  }).join('');
+}
+
+export function openArtifact(art) {
+  if (!art) return;
+  currentArtifact = art;
+  const ag = agentById(art.agentId);
+  els.artifactKind.textContent = art.kind === 'code' ? 'CODE' : 'DOC';
+  els.artifactKind.className = `kind-tag ${art.kind || 'doc'}`;
+  els.artifactTitle.textContent = art.title;
+  els.artifactMeta.textContent = `${art.channelEmoji || ''} ${art.channelName || ''} · ${ag?.name || '에이전트'} · ${new Date(art.createdAt).toLocaleString('ko-KR')}`;
+  els.artifactBody.innerHTML = renderMarkdown(art.text, { agents: S.agents });
+  openModal('artifactModal');
+}
+
+/* ================================================================== */
+/* TEAM STATUS                                                         */
+/* ================================================================== */
+function modelSwitchOptions(current) {
+  const groups = PROVIDERS.map((p) => {
+    const opts = MODELS.filter((m) => m.provider === p.id)
+      .map((m) => `<option value="${m.id}"${m.id === current ? ' selected' : ''}>${m.id}</option>`).join('');
+    return `<optgroup label="${esc(p.name)}">${opts}</optgroup>`;
+  }).join('');
+  const extra = current && !MODELS.some((m) => m.id === current)
+    ? `<option value="${esc(current)}" selected>${esc(current)} (커스텀)</option>` : '';
+  return `${extra}${groups}<option value="__custom__">직접 입력…</option>`;
+}
+
+export function renderAgentStatus(state) {
+  if (!state) return;
+  S = state;
+  const ch = activeChannel();
+  const u = ch?.usage || { calls: 0, in: 0, out: 0, byAgent: {} };
+  const lid = leadId();
+
+  const rows = state.agents.map((a) => {
+    const au = u.byAgent?.[a.id] || { calls: 0, in: 0, out: 0 };
+    const assigned = a.model || state.settings.model;
+    const priced = au.model || assigned;
+    const price = priceOf(priced);
+    const cost = (au.in / 1e6) * price.in + (au.out / 1e6) * price.out;
+    return { a, au, assigned, cost, provider: providerById(providerOfModel(assigned)) };
+  });
+  const totalCost = rows.reduce((s, r) => s + r.cost, 0);
+  const modelsUsed = new Set(rows.map((r) => r.assigned)).size;
+
+  els.usageSub.textContent = `${ch?.emoji || ''} ${ch?.name || ''} 채널 · ${state.agents.length}명 · ${modelsUsed}개 모델 · 모델별 단가 적용`;
+  const kpi = (ico, k, v, s) => `<div class="kpi"><div class="kpi-k">${icon(ico)}${k}</div><div class="kpi-v">${v}</div><div class="kpi-s">${s}</div></div>`;
+  els.usageStrip.innerHTML = kpi('bolt', '호출', u.calls || 0, 'LLM 요청 수')
+    + kpi('upload', '입력 토큰', nfmt(u.in), '프롬프트 + 맥락')
+    + kpi('download', '출력 토큰', nfmt(u.out), '에이전트 답변')
+    + kpi('coins', '추정 비용', usd(totalCost), '모델별 합산');
+
+  const totalCalls = Math.max(1, u.calls || 0);
+  els.agentCards.innerHTML = rows.map(({ a, au, assigned, cost, provider }) => {
+    const msgs = (ch?.messages || []).filter((m) => m.agentId === a.id && m.text);
+    const mentions = (ch?.messages || []).filter((m) => m.role === 'agent' && m.agentId !== a.id && String(m.text).includes(`@${a.name}`)).length;
+    const share = Math.round(((au.calls || 0) / totalCalls) * 100);
+    return `<div class="agc${a._busy ? ' working' : ''}">
+      <div class="agc-top">
+        ${avatar(a, '', { busy: a._busy })}
+        <span><span class="agc-name">${esc(a.name)}${a.id === lid ? '<span class="lead-tag">LEAD</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role || '')}</span></span>
+        <span class="agc-state${a._busy ? ' working' : ''}">${a._busy ? '작성 중' : '대기'}</span>
+      </div>
+      <label class="agc-model" title="담당 모델을 바로 바꿀 수 있습니다">
+        <i style="background:${provider.color}"></i>
+        <select data-switch="${esc(a.id)}" data-current="${esc(assigned)}" aria-label="${esc(a.name)} 담당 모델">${modelSwitchOptions(assigned)}</select>
+        <span class="agc-prov">${esc(provider.short)}</span>
+      </label>
+      <div class="agc-stats">
+        <div class="agc-stat"><b>${au.calls || 0}</b><span>호출</span></div>
+        <div class="agc-stat"><b>${msgs.length}</b><span>답변</span></div>
+        <div class="agc-stat"><b>${mentions}</b><span>받은 @</span></div>
+      </div>
+      <div class="share"><span>호출 비중</span><span class="share-bar"><i style="width:${share}%"></i></span><span>${share}%</span></div>
+      <div class="agc-foot">
+        <span>${nfmt(au.in)} / ${nfmt(au.out)} tok · ${usd(cost)}</span>
+        <span class="agc-acts">
+          <button type="button" class="btn ghost sm" data-editagent="${esc(a.id)}">편집</button>
+          <button type="button" class="btn sm" data-mention="${esc(a.name)}">지목</button>
+        </span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+/* ================================================================== */
+/* MEMO                                                                */
+/* ================================================================== */
+export function renderMemo(state) {
+  if (!state) return;
+  S = state;
+  const ch = activeChannel();
+  if (!ch) return;
+  els.memoBrief.value = ch.memo?.brief || '';
+  els.memoRules.value = ch.memo?.rules || '';
+  els.memoSub.textContent = `${ch.emoji} ${ch.name} · 이 채널의 모든 에이전트가 답변 전에 참고합니다.`;
+  if (ch.memory?.text) {
+    els.memoryBody.innerHTML = renderMarkdown(ch.memory.text, { agents: S.agents });
+    els.memoryMeta.textContent = `오래된 대화 ${ch.memory.count || 0}개를 요약해 보관 중 · 이후 모든 답변의 맥락으로 씁니다.`;
+    els.memoryClear.hidden = false;
+  } else {
+    els.memoryBody.innerHTML = '<p class="memory-empty">아직 요약할 만큼 대화가 길지 않습니다. 대화가 길어지면 대장이 자동으로 정리합니다.</p>';
+    els.memoryMeta.textContent = '대화가 길어지면 대장이 오래된 대화를 요약해 여기에 보관하고, 이후 모든 답변의 맥락으로 씁니다.';
+    els.memoryClear.hidden = true;
+  }
+  memoDirty = false;
+  paintMemoState();
+}
+
+function paintMemoState() {
+  els.briefCount.textContent = `${els.memoBrief.value.length.toLocaleString()}자`;
+  els.rulesCount.textContent = `${els.memoRules.value.length.toLocaleString()}자`;
+  els.memoState.textContent = memoDirty ? '저장되지 않은 변경' : '저장됨';
+  els.memoState.classList.toggle('dirty', memoDirty);
+}
+
+function saveMemo() {
+  H.onSaveMemo?.({ brief: els.memoBrief.value, rules: els.memoRules.value });
+  memoDirty = false;
+  paintMemoState();
+}
+
+/* ================================================================== */
+/* COMPOSER                                                            */
+/* ================================================================== */
+let busyFlag = false;
+export function setBusy(busy, { here = true } = {}) {
+  busyFlag = !!busy;
+  const showStop = busy && here;
+  els.sendBtn.hidden = showStop;
+  els.stopBtn.hidden = !showStop;
+  const narrow = mq('(max-width:860px)');
+  els.promptInput.placeholder = showStop
+    ? (narrow ? '작업 중입니다…' : '에이전트들이 작업 중입니다… (Esc 로 중지)')
+    : busy ? '다른 채널에서 작업 중입니다'
+      : narrow ? '무엇을 함께 만들까요?' : '무엇을 함께 만들까요?  @로 지목, @all 로 전원 호출';
+  paintSend();
+}
+
+function paintSend() {
+  els.sendBtn.disabled = (!els.promptInput.value.trim() && !attachCount) || busyFlag;
+}
+
+/** 입력창 위 첨부 칩 */
+export function renderAttachments(files = []) {
+  attachCount = files.length;
+  const total = files.reduce((n, f) => n + (f.chars || 0), 0);
+  els.attachRow.hidden = !files.length;
+  els.attachRow.innerHTML = files.map((f, i) => `<span class="file-chip">${icon('clip')}<span>${esc(f.name)}</span><small>${(f.chars || 0).toLocaleString()}자 · 약 ${Math.ceil((f.chars || 0) / 2.5).toLocaleString()}토큰</small>
+      <button type="button" class="chip-x" data-unattach="${i}" aria-label="${esc(f.name)} 첨부 취소">${icon('close')}</button></span>`).join('')
+    + (files.length ? `<span class="attach-note">${files.length}/${ATTACH_LIMITS.files}개 · 모든 담당 에이전트에게 함께 전달됩니다${total > 30000 ? ' — 길어서 토큰이 많이 듭니다' : ''}</span>` : '');
+  paintSend();
+}
+
+/** 스크린리더 알림 */
+export function announce(text) {
+  els.srLive.textContent = '';
+  requestAnimationFrame(() => { els.srLive.textContent = text; });
+}
+
+function autoGrow() {
+  const ta = els.promptInput;
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
+}
+
+function submit() {
+  const t = els.promptInput.value.trim();
+  if (t || attachCount) H.onSend?.(t);
+}
+
+function onInputKeydown(e) {
+  if (mention) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); mention.index = (mention.index + 1) % mention.list.length; paintMention(); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); mention.index = (mention.index - 1 + mention.list.length) % mention.list.length; paintMention(); return; }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) { e.preventDefault(); applyMention(mention.index); return; }
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+}
+
+/* ---------------- @멘션 메뉴 ---------------- */
+let mention = null; // {source:'caret'|'button', list, index, start, end}
+
+function mentionItems(q = '') {
+  const list = S.agents
+    .filter((a) => (q ? a.name.toLowerCase().includes(q.toLowerCase()) : true))
+    .map((a) => ({ type: 'agent', agent: a, name: a.name }));
+  if (!q || 'all'.startsWith(q.toLowerCase())) list.unshift({ type: 'all', name: 'all' });
+  return list;
+}
+
+function updateMentionFromCaret() {
+  const ta = els.promptInput;
+  const caret = ta.selectionStart ?? ta.value.length;
+  const m = ta.value.slice(0, caret).match(/(^|\s)@([0-9A-Za-z가-힣_]*)$/);
+  if (!m) { if (mention?.source === 'caret') hideMention(); return; }
+  const list = mentionItems(m[2]);
+  if (!list.length) { hideMention(); return; }
+  mention = { source: 'caret', list, index: 0, start: caret - m[2].length - 1, end: caret };
+  paintMention();
+}
+
+function openMention(source) {
+  mention = { source, list: mentionItems(), index: 0, start: null, end: null };
+  els.mentionBtn.setAttribute('aria-expanded', 'true');
+  paintMention();
+}
+
+function paintMention() {
+  if (!mention) return;
+  const menu = els.mentionMenu;
+  menu.innerHTML = `<div class="mi-head">에이전트 지목 · ↑↓ 이동 · Enter 선택</div>${mention.list.map((it, i) => {
+    if (it.type === 'all') {
+      return `<div class="mi ${i === mention.index ? 'on' : ''}" id="mi-${i}" role="option" aria-selected="${i === mention.index}" data-mi="${i}"><span class="mi-all">@</span><span class="mi-n">all</span><span class="mi-r">전원 동시 호출</span></div>`;
+    }
+    const a = it.agent;
+    return `<div class="mi ${i === mention.index ? 'on' : ''}" id="mi-${i}" role="option" aria-selected="${i === mention.index}" data-mi="${i}">${avatar(a, 'sm')}<span class="mi-n">${esc(a.name)}</span><span class="mi-r">${esc(a.roleKo || '')}</span></div>`;
+  }).join('')}`;
+  menu.hidden = false;
+  els.promptInput.setAttribute('aria-activedescendant', `mi-${mention.index}`);
+  const r = els.inputShell.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, r.left + 6)}px`;
+  menu.style.bottom = `${window.innerHeight - r.top + 8}px`;
+  menu.style.top = 'auto';
+  menu.querySelector('.mi.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+function hideMention() {
+  mention = null;
+  els.mentionMenu.hidden = true;
+  els.mentionBtn.setAttribute('aria-expanded', 'false');
+  els.promptInput.removeAttribute('aria-activedescendant');
+}
+
+function applyMention(i) {
+  if (!mention) return;
+  const it = mention.list[i];
+  if (!it) return;
+  const ta = els.promptInput;
+  if (mention.source === 'caret' && mention.start != null) {
+    const before = ta.value.slice(0, mention.start);
+    const after = ta.value.slice(mention.end);
+    ta.value = `${before}@${it.name} ${after.replace(/^\s+/, '')}`;
+    const pos = before.length + it.name.length + 2;
+    ta.setSelectionRange(pos, pos);
+    hideMention();
+    ta.focus();
+    autoGrow();
+    paintSend();
+  } else {
+    hideMention();
+    insertMention(it.name);
+  }
+}
+
+export function insertMention(name) {
+  const ta = els.promptInput;
+  const pos = document.activeElement === ta ? (ta.selectionStart ?? ta.value.length) : ta.value.length;
+  const before = ta.value.slice(0, pos);
+  const after = ta.value.slice(pos);
+  const pad = before && !/\s$/.test(before) ? ' ' : '';
+  ta.value = `${before}${pad}@${name} ${after}`;
+  const np = before.length + pad.length + name.length + 2;
+  ta.focus();
+  ta.setSelectionRange(np, np);
+  autoGrow();
+  paintSend();
+}
+
+export const setDraft = (t) => { els.promptInput.value = t || ''; autoGrow(); paintSend(); els.promptInput.focus(); };
+export const clearDraft = () => { els.promptInput.value = ''; autoGrow(); paintSend(); };
+export const focusInput = () => els.promptInput.focus();
+
+/* ================================================================== */
+/* MENUS                                                               */
+/* ================================================================== */
+function toggleMenu(menu, anchor) {
+  if (!menu.hidden) { hideMenu(menu); return; }
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  menu.style.top = `${r.bottom + 6}px`;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
+  menu.style.bottom = 'auto';
+  anchor.setAttribute('aria-expanded', 'true');
+  menu.querySelector('button')?.focus();
+}
+function hideMenu(menu) {
+  menu.hidden = true;
+  els.moreBtn.setAttribute('aria-expanded', 'false');
+}
+
+/* ================================================================== */
+/* DRAWER                                                              */
+/* ================================================================== */
+function openDrawer() { els.sidebar.classList.add('open'); els.backdrop.hidden = false; }
+function closeDrawer() {
+  if (!els.sidebar.classList.contains('open')) return;
+  els.sidebar.classList.remove('open');
+  els.backdrop.hidden = !(els.app.classList.contains('insp-open') && mq('(max-width:1280px)'));
+}
+
+/* ================================================================== */
+/* MODALS                                                              */
+/* ================================================================== */
+function openModal(id) {
+  const m = document.getElementById(id);
+  if (!m.hidden) return;
+  lastFocus = document.activeElement;
+  m.hidden = false;
+  hideMention();
+  hideMenu(els.moreMenu);
+  requestAnimationFrame(() => {
+    const f = m.querySelector('[autofocus]') || m.querySelector('input:not([type=hidden]):not([type=checkbox]),textarea,select,button.primary');
+    f?.focus();
+  });
+}
+
+export function closeModal(id) {
+  const m = document.getElementById(id);
+  if (!m || m.hidden) return;
+  m.hidden = true;
+  if (id === 'settingsModal' && previewTheme) { setTheme(S.settings.theme); previewTheme = null; }
+  if (id === 'confirmModal') confirmResolve?.(false);
+  try { lastFocus?.focus?.(); } catch { /* noop */ }
+}
+
+/* ---------------- 확인 ---------------- */
+let confirmResolve = null;
+function confirmDialog({ title = '확인', body = '', ok = '확인', danger = false } = {}) {
+  return new Promise((resolve) => {
+    els.confirmTitle.textContent = title;
+    els.confirmBody.textContent = body;
+    els.confirmOk.textContent = ok;
+    els.confirmOk.className = `btn ${danger ? 'danger' : 'primary'}`;
+    const done = (v) => {
+      confirmResolve = null;
+      els.confirmOk.onclick = null;
+      els.confirmCancel.onclick = null;
+      els.confirmModal.hidden = true;
+      try { lastFocus?.focus?.(); } catch { /* noop */ }
+      resolve(v);
+    };
+    confirmResolve = done;
+    els.confirmOk.onclick = () => done(true);
+    els.confirmCancel.onclick = () => done(false);
+    lastFocus = document.activeElement;
+    els.confirmModal.hidden = false;
+    requestAnimationFrame(() => els.confirmCancel.focus());
+  });
+}
+
+/* ---------------- 설정 ---------------- */
+export function fillModelOptions(extra = {}) {
+  const known = new Set(MODELS.map((m) => m.id));
+  const fetched = Object.entries(extra || {}).flatMap(([pid, ids]) => (ids || []).filter((id) => !known.has(id)).map((id) => ({ id, pid })));
+  els.modelOptions.innerHTML = MODELS
+    .map((m) => `<option value="${m.id}">${esc(providerById(m.provider).name)} · ${esc(m.label)}</option>`).join('')
+    + fetched.slice(0, 300).map((m) => `<option value="${esc(m.id)}">${esc(providerById(m.pid).name)} · 연결 테스트로 확인됨</option>`).join('');
+}
+
+function buildProviderCards() {
+  els.providerList.innerHTML = PROVIDERS.map((p) => `
+    <section class="prov" data-provider="${p.id}">
+      <div class="prov-head">
+        <span class="prov-logo" style="--pc:${p.color}" aria-hidden="true">${esc(p.short.slice(0, 2).toUpperCase())}</span>
+        <div><b>${esc(p.name)}</b><small>${esc(p.note)}</small></div>
+        <span class="prov-state" id="state_${p.id}">키 없음</span>
+      </div>
+      <div class="prov-row">
+        <input id="key_${p.id}" data-key="${p.id}" type="password" placeholder="${esc(p.keyPrefix)}…" autocomplete="off" spellcheck="false" aria-label="${esc(p.keyLabel)}" />
+        <button class="btn sm ghost" data-reveal="${p.id}" type="button">보기</button>
+        <button class="btn sm" data-test="${p.id}" type="button">연결 테스트</button>
+      </div>
+      <div class="prov-actions">
+        <a class="prov-link" href="${p.keyUrl}" target="_blank" rel="noreferrer noopener">${icon('external')}키 발급</a>
+        <span class="test-result" id="test_${p.id}" role="status"></span>
+      </div>
+      <details class="prov-adv">
+        <summary>고급 · Base URL (프록시)</summary>
+        <div class="prov-row"><input id="base_${p.id}" data-base="${p.id}" type="text" placeholder="${esc(p.baseUrl)}" spellcheck="false" aria-label="${esc(p.name)} Base URL" /></div>
+      </details>
+    </section>`).join('');
   PROVIDERS.forEach((p) => {
     els.keyInputs[p.id] = document.getElementById(`key_${p.id}`);
     els.baseInputs[p.id] = document.getElementById(`base_${p.id}`);
-    els.stateLabels[p.id] = document.getElementById(`state_${p.id}`);
-    els.testLabels[p.id] = document.getElementById(`test_${p.id}`);
   });
-
-  bindStatic(els);
-  fillModelOptions(els);
-  return {
-    els,
-    renderAll, renderAgents, renderTabs, renderChannels, renderHeader, renderMessages, renderStages,
-    renderMentionBar, renderComposerHints, renderMode, renderArtifacts, renderAgentStatus, renderMemo,
-    setView, setBusy, appendMessage, updateStreaming, endStreaming, errorNotice,
-    toast, openSettings, openAgentModal, closeAgentModal, openChannelModal, openArtifact,
-    focusInput, setDraft, clearDraft, scrollBottom, insertMention, confirmDelete, setProviderResult,
-    renderSettingsAgents, setTheme,
-  };
 }
 
-/* ------------------------------------------------------------------ */
-/** 모델 ID datalist — 드롭다운 선택 + 직접 입력을 동시에 지원 */
-function fillModelOptions(els) {
-  if (!els.modelOptions) return;
-  els.modelOptions.innerHTML = MODELS
-    .map((m) => `<option value="${m.id}">${esc(providerById(m.provider).name)} · ${esc(m.label)}</option>`)
-    .join('');
-}
-
-/** 설정 모달의 프로바이더별 키 상태 배지 */
-function paintProviderState(els, pid) {
-  const label = els.stateLabels?.[pid];
-  if (!label) return;
-  const val = (els.keyInputs?.[pid]?.value || '').trim();
+function paintProviderState(pid) {
+  const label = document.getElementById(`state_${pid}`);
+  const val = (els.keyInputs[pid]?.value || '').trim();
   label.textContent = val ? (val.length > 8 ? `키 …${val.slice(-4)}` : '키 있음') : '키 없음';
   label.classList.toggle('on', !!val);
+  label.closest('.prov')?.classList.toggle('connected', !!val);
 }
 
-function paintAgentModelHelp(els, value, settings) {
-  if (!els.agentModelHelp) return;
-  const picked = (value || '').trim();
-  if (!picked) {
-    els.agentModelHelp.textContent = `비우면 기본 모델(${settings?.model || DEFAULT_SETTINGS.model})을 사용합니다.`;
-    return;
-  }
-  const provider = providerById(providerOfModel(picked));
-  const known = modelMeta(picked);
-  const price = priceOf(picked);
-  const keyNote = settings && !hasKey(settings, provider.id)
-    ? ` · ${provider.name} 키가 없어 실제로는 키가 있는 모델로 대체됩니다.`
-    : '';
-  els.agentModelHelp.textContent =
-    `${provider.name}${known ? ' · 목록에 있는 모델' : ' · 직접 입력한 커스텀 ID'}`
-    + ` · $${price.in}/${price.out} per 1M tokens(추정)${keyNote}`;
+export function setProviderResult(pid, text, ok) {
+  const node = document.getElementById(`test_${pid}`);
+  if (!node) return;
+  node.textContent = text;
+  node.className = `test-result ${ok === true ? 'ok' : ok === false ? 'err' : 'busy'}`;
 }
 
-/** 프로바이더에 맞춰 담당 모델 select 를 다시 채웁니다. */
-function fillAgentModelSelect(els, provider, currentModel = '') {
-  const list = MODELS.filter((m) => m.provider === provider);
-  const known = list.some((m) => m.id === currentModel);
-  els.agentModelSelect.innerHTML = [
-    ...list.map((m) => `<option value="${m.id}">${m.id} — ${esc(m.label)}</option>`),
-    '<option value="__custom__">직접 입력 (목록에 없는 모델 ID)…</option>',
-  ].join('');
-
-  if (known) els.agentModelSelect.value = currentModel;
-  else if (currentModel) els.agentModelSelect.value = '__custom__';
-  else els.agentModelSelect.value = list[0]?.id || '__custom__';
-
-  const custom = els.agentModelSelect.value === '__custom__';
-  els.agentCustomWrap.hidden = !custom;
-  if (custom) els.agentModelInput.value = known ? '' : (currentModel || '');
-  paintAgentModelHelp(els, currentAgentModel(els), stateRef?.settings);
+function setRadio(group, btn) {
+  if (!group || !btn) return;
+  group.querySelectorAll('[role="radio"]').forEach((x) => {
+    const on = x === btn;
+    x.setAttribute('aria-checked', String(on));
+    x.classList.toggle('on', on);
+    x.tabIndex = on ? 0 : -1;
+  });
 }
 
-/** 폼의 현재 담당 모델(select + 커스텀 입력) */
-function currentAgentModel(els) {
-  const sel = els.agentModelSelect?.value || '';
-  if (sel === '__custom__') return (els.agentModelInput?.value || '').trim();
-  return sel;
+function setSettingsTab(id) {
+  els.settingsTabs.querySelectorAll('[data-stab]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.stab === id);
+    b.setAttribute('aria-selected', String(b.dataset.stab === id));
+    b.tabIndex = b.dataset.stab === id ? 0 : -1;
+  });
+  els.settingsModal.querySelectorAll('[data-stab-panel]').forEach((p) => { p.hidden = p.dataset.stabPanel !== id; });
 }
 
-/** 특정 프로바이더의 모델 <option> 목록 (+ 현재 커스텀 값 + 직접 입력) */
+export function openSettings(state, tab = 'conn') {
+  S = state;
+  const settings = state.settings;
+  PROVIDERS.forEach((p) => {
+    const cfg = settings.providers?.[p.id] || {};
+    els.keyInputs[p.id].value = cfg.apiKey || '';
+    els.keyInputs[p.id].type = 'password';
+    els.baseInputs[p.id].value = cfg.baseUrl || DEFAULT_SETTINGS.providers[p.id].baseUrl;
+    const rev = els.providerList.querySelector(`[data-reveal="${p.id}"]`);
+    if (rev) rev.textContent = '보기';
+    paintProviderState(p.id);
+    setProviderResult(p.id, '', null);
+  });
+  els.demoToggle.checked = !!settings.demo;
+  els.modelInput.value = settings.model || DEFAULT_SETTINGS.model;
+  els.tempInput.value = settings.temperature ?? 0.8;
+  els.tempValue.textContent = Number(settings.temperature ?? 0.8).toFixed(1);
+  const sp = DEMO_SPEEDS.reduce((best, s) => (Math.abs(s.value - (settings.speed || 1)) < Math.abs(best.value - (settings.speed || 1)) ? s : best), DEMO_SPEEDS[1]);
+  els.speedInput.value = String(sp.value);
+  els.themeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.themeOpt === (settings.theme || 'dark')));
+  previewTheme = null;
+  els.reviewToggle.checked = settings.reviewLoop !== false;
+  setRadio(els.keyStorageSeg, els.keyStorageSeg.querySelector(`[data-keystore="${settings.keyStorage === 'session' ? 'session' : 'local'}"]`));
+  els.proxyUrl.value = '';
+  els.proxyToken.value = '';
+  fillModelOptions(settings.models);
+  renderSettingsAgents(state);
+  setSettingsTab(tab);
+  openModal('settingsModal');
+}
+
 function modelOptionsForProvider(provider, current = '') {
   const list = MODELS.filter((m) => m.provider === provider);
   const known = list.some((m) => m.id === current);
-  const extra = current && !known
-    ? `<option value="${esc(current)}" selected>${esc(current)} (커스텀)</option>`
-    : '';
+  const extra = current && !known ? `<option value="${esc(current)}" selected>${esc(current)} (커스텀)</option>` : '';
   return [
     extra,
     ...list.map((m) => `<option value="${m.id}"${m.id === current ? ' selected' : ''}>${m.id} — ${esc(m.label)}</option>`),
@@ -184,952 +1413,243 @@ function modelOptionsForProvider(provider, current = '') {
 function toggleRowCustom(row) {
   const sel = row.querySelector('[data-field="model"]');
   const box = row.querySelector('.sa-custom');
-  if (!sel || !box) return;
   box.hidden = sel.value !== '__custom__';
   if (!box.hidden) box.querySelector('input')?.focus();
 }
 
-/** 설정 모달의 에이전트별 이름·역할·프로바이더·모델 편집 행 */
-export function renderSettingsAgents(state) {
-  const wrap = h.els.settingsAgentList;
-  if (!wrap || !state) return;
-  wrap.innerHTML = state.agents.map((a) => {
+function renderSettingsAgents(state) {
+  els.settingsAgentList.innerHTML = state.agents.map((a) => {
     const model = a.model || state.settings.model;
     const provider = providerOfModel(model);
-    const custom = !MODELS.some((m) => m.id === model);
-    return `<div class="sa" data-agent-row="${a.id}">
-      <div class="sa-top">
-        <span class="sa-ava" style="background:${hexA(a.color, .16)};color:${a.color}">${a.emoji || '🤖'}</span>
-        <input class="sa-name" data-field="name" type="text" value="${esc(a.name)}" maxlength="12" aria-label="이름" />
-        <input class="sa-role" data-field="role" type="text" value="${esc(a.roleKo || a.role || '')}" maxlength="24" aria-label="역할" />
+    return `<div class="sa" data-agent-row="${esc(a.id)}">
+      ${avatar(a)}
+      <div class="sa-line">
+        <input class="sa-name" data-field="name" type="text" value="${esc(a.name)}" maxlength="12" aria-label="${esc(a.name)} 이름" />
+        <input class="sa-role" data-field="role" type="text" value="${esc(a.roleKo || a.role || '')}" maxlength="24" aria-label="${esc(a.name)} 역할" />
       </div>
-      <div class="sa-bottom">
-        <select data-field="provider" aria-label="프로바이더">
-          ${PROVIDERS.map((p) => `<option value="${p.id}"${p.id === provider ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
-        </select>
-        <select data-field="model" aria-label="모델">${modelOptionsForProvider(provider, model)}</select>
+      <div class="sa-line models">
+        <select data-field="provider" aria-label="${esc(a.name)} 프로바이더">${PROVIDERS.map((p) => `<option value="${p.id}"${p.id === provider ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+        <select data-field="model" aria-label="${esc(a.name)} 모델">${modelOptionsForProvider(provider, model)}</select>
       </div>
-      <div class="sa-custom" ${custom ? '' : 'hidden'}>
-        <input type="text" list="modelOptions" value="${custom ? esc(model) : ''}" placeholder="정확한 모델 ID" aria-label="커스텀 모델 ID" />
-      </div>
+      <div class="sa-custom" hidden><input type="text" list="modelOptions" placeholder="정확한 모델 ID" aria-label="${esc(a.name)} 커스텀 모델 ID" /></div>
       <details class="sa-mission">
-        <summary>임무 · 시스템 프롬프트 <span>${a.system ? '수정 가능' : '비어 있음'}</span></summary>
-        <textarea data-field="system" rows="4" placeholder="이 에이전트가 어떤 관점으로 답할지 적어주세요. 언제든 바꿀 수 있습니다.">${esc(a.system || '')}</textarea>
+        <summary>임무 · 시스템 프롬프트 <span>${a.system ? `${a.system.length.toLocaleString()}자` : '비어 있음'}</span></summary>
+        <textarea data-field="system" rows="5" placeholder="이 에이전트가 어떤 관점으로 답할지 적어주세요.">${esc(a.system || '')}</textarea>
       </details>
     </div>`;
   }).join('');
-
-  // 임무를 펼치면 그 칸이 잘리지 않도록 스크롤 영역을 맞춰줍니다.
-  wrap.querySelectorAll('.sa-mission').forEach((d) => {
-    d.addEventListener('toggle', () => {
-      if (!d.open) return;
-      setTimeout(() => d.scrollIntoView({ block: 'nearest' }), 30);
-    });
-  });
 }
 
-/** 설정 모달의 에이전트 행 → 저장할 값 (임무=system 포함) */
 function readSettingsAgents() {
-  const wrap = h.els.settingsAgentList;
-  if (!wrap) return [];
-  return [...wrap.querySelectorAll('[data-agent-row]')].map((row) => {
-    const id = row.dataset.agentRow;
-    const name = row.querySelector('[data-field="name"]')?.value.trim() || '';
-    const roleKo = row.querySelector('[data-field="role"]')?.value.trim() || '';
+  return [...els.settingsAgentList.querySelectorAll('[data-agent-row]')].map((row) => {
     const sel = row.querySelector('[data-field="model"]');
     const custom = row.querySelector('.sa-custom input')?.value.trim() || '';
-    const model = sel?.value === '__custom__' ? custom : (sel?.value || '');
-    const sysEl = row.querySelector('[data-field="system"]');
-    const system = sysEl ? sysEl.value : null;
-    return { id, name, roleKo, model, system };
+    return {
+      id: row.dataset.agentRow,
+      name: row.querySelector('[data-field="name"]').value.trim(),
+      roleKo: row.querySelector('[data-field="role"]').value.trim(),
+      model: sel.value === '__custom__' ? custom : sel.value,
+      system: row.querySelector('[data-field="system"]').value,
+    };
   });
-}
-
-/* ------------------------------------------------------------------ */
-function bindStatic(els) {
-  els.menuBtn.addEventListener('click', () => { els.sidebar.classList.add('open'); els.backdrop.hidden = false; });
-  const closeDrawer = () => { els.sidebar.classList.remove('open'); els.backdrop.hidden = true; };
-  els.drawerClose.addEventListener('click', closeDrawer);
-  els.backdrop.addEventListener('click', closeDrawer);
-
-  els.settingsBtn.addEventListener('click', () => h.onOpenSettings?.());
-  els.settingsBtn2.addEventListener('click', () => { closeDrawer(); h.onOpenSettings?.(); });
-  els.addAgentBtn.addEventListener('click', () => h.onAddAgentClick?.());
-
-  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.dataset.close)));
-  document.querySelectorAll('.modal').forEach((m) => m.addEventListener('mousedown', (e) => { if (e.target === m) m.hidden = true; }));
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      document.querySelectorAll('.modal:not([hidden])').forEach((m) => { m.hidden = true; });
-      hideMentionMenu();
-      closeDrawer();
-    }
-  });
-
-  els.modePill.addEventListener('click', () => h.onOpenSettings?.());
-  els.themeBtn.addEventListener('click', () => h.onThemeToggle?.());
-  els.stageToggle.addEventListener('click', () => els.stagePanel.classList.toggle('closed'));
-  els.msumBtn.addEventListener('click', () => els.mobileStage.classList.toggle('open'));
-
-  els.input.addEventListener('input', () => { autoGrow(els.input); updateMentionMenu(); });
-  els.input.addEventListener('keydown', onInputKeydown);
-  els.input.addEventListener('blur', () => setTimeout(hideMentionMenu, 140));
-  els.input.addEventListener('click', updateMentionMenu);
-  els.sendBtn.addEventListener('click', submit);
-  els.stopBtn.addEventListener('click', () => h.onStop?.());
-
-  els.scopeThis.addEventListener('click', () => setScope('this'));
-  els.scopeAll.addEventListener('click', () => setScope('all'));
-  els.resetUsageBtn.addEventListener('click', () => h.onResetUsage?.());
-  els.saveMemoBtn.addEventListener('click', () => h.onSaveMemo?.({ brief: els.memoBrief.value, rules: els.memoRules.value }));
-  els.saveChannelBtn.addEventListener('click', () => h.onSaveChannel?.(readChannelForm()));
-
-  els.saveSettingsBtn.addEventListener('click', () => h.onSaveSettings?.(readSettingsForm()));
-  els.resetAllBtn.addEventListener('click', () => h.onResetAll?.());
-
-  document.querySelectorAll('[data-reveal]').forEach((b) => b.addEventListener('click', () => {
-    const inp = els.keyInputs[b.dataset.reveal];
-    if (!inp) return;
-    const on = inp.type === 'password';
-    inp.type = on ? 'text' : 'password';
-    b.textContent = on ? '숨기기' : '보기';
-  }));
-  document.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', () => {
-    const pid = b.dataset.test;
-    h.onTestKey?.({
-      provider: pid,
-      apiKey: (els.keyInputs[pid]?.value || '').trim(),
-      baseUrl: (els.baseInputs[pid]?.value || '').trim(),
-    });
-  }));
-  PROVIDERS.forEach((p) => {
-    els.keyInputs[p.id]?.addEventListener('input', () => paintProviderState(els, p.id));
-  });
-  els.agentProvider.innerHTML = PROVIDERS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
-  els.agentProvider.addEventListener('change', () => {
-    fillAgentModelSelect(els, els.agentProvider.value, '');
-  });
-  els.agentModelSelect.addEventListener('change', () => {
-    const custom = els.agentModelSelect.value === '__custom__';
-    els.agentCustomWrap.hidden = !custom;
-    paintAgentModelHelp(els, currentAgentModel(els), stateRef?.settings);
-    if (custom) els.agentModelInput.focus();
-  });
-  els.agentModelInput?.addEventListener('input', () => paintAgentModelHelp(els, currentAgentModel(els), stateRef?.settings));
-
-  // 설정 모달 안의 에이전트별 프로바이더/모델 전환
-  els.settingsAgentList?.addEventListener('change', (e) => {
-    const row = e.target.closest('[data-agent-row]');
-    if (!row) return;
-    if (e.target.matches('[data-field="provider"]')) {
-      const modelSel = row.querySelector('[data-field="model"]');
-      modelSel.innerHTML = modelOptionsForProvider(e.target.value, '');
-      toggleRowCustom(row);
-    } else if (e.target.matches('[data-field="model"]')) {
-      toggleRowCustom(row);
-    }
-  });
-  els.tempInput.addEventListener('input', () => { els.tempValue.textContent = Number(els.tempInput.value).toFixed(1); });
-  els.themeSeg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onThemeToggle?.(b.dataset.theme)));
-
-  els.saveAgentBtn.addEventListener('click', () => h.onSaveAgent?.(readAgentForm()));
-  els.deleteAgentBtn.addEventListener('click', () => h.onDeleteAgent?.());
-
-  els.artifactCopyBtn.addEventListener('click', () => h.onCopyArtifact?.(currentNode));
-  els.artifactDownloadBtn.addEventListener('click', () => h.onDownloadArtifact?.(currentNode));
-
-  els.messages.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-act]');
-    if (!btn) return;
-    const id = btn.dataset.id;
-    if (btn.dataset.act === 'copy') h.onCopy?.('', id);
-    if (btn.dataset.act === 'download') h.onDownload?.(id);
-  });
-  els.artifactGrid.addEventListener('click', (e) => {
-    const card = e.target.closest('[data-artifact]');
-    if (!card) return;
-    const art = findArtifact(card.dataset.artifact);
-    if (art) openArtifact(art);
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* 전체 렌더                                                           */
-/* ------------------------------------------------------------------ */
-function renderAll(state) {
-  stateRef = state;
-  agentsRef = state.agents;
-  channelRef = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-  renderChannels(state);
-  renderTabs(state);
-  renderAgents(state);
-  renderPresets();
-  renderHeader(state);
-  renderMessages(state);
-  renderStages(channelRef);
-  renderMentionBar(state);
-  renderComposerHints(state);
-  renderMode(state.settings);
-  renderArtifacts(state);
-  renderAgentStatus(state);
-  renderMemo(state);
-  renderSuggestions();
-  setTheme(state.settings.theme, false);
-}
-
-export function renderPresets() {
-  const wrap = h.els.presetList;
-  wrap.innerHTML = '';
-  PRESETS.forEach((p) => {
-    const node = el('button', 'preset');
-    node.innerHTML = `<span class="preset-ico">${p.emoji}</span><span><span class="preset-t">${esc(p.title)}</span><span class="preset-d">${esc(p.desc)}</span></span>`;
-    node.addEventListener('click', () => h.onPreset?.(p));
-    wrap.appendChild(node);
-  });
-}
-
-export function renderTabs(state) {
-  const ch = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-  const counts = {
-    chat: ch?.messages.length || '',
-    workroom: (ch?.artifacts || []).length || '',
-    agents: '',
-    memo: (ch?.memo?.brief || ch?.memo?.rules) ? '•' : '',
-  };
-  h.els.tabs.innerHTML = '';
-  TABS.forEach((t) => {
-    const b = el('button', `tab ${state.view === t.id ? 'on' : ''}`);
-    b.setAttribute('role', 'tab');
-    b.title = t.hint;
-    const badge = counts[t.id];
-    b.innerHTML = `<i>${t.icon}</i><span>${t.name}</span>${badge ? `<span class="tab-badge">${badge}</span>` : ''}`;
-    b.addEventListener('click', () => h.onTab?.(t.id));
-    h.els.tabs.appendChild(b);
-  });
-}
-
-export function renderChannels(state) {
-  const wrap = h.els.channelRow;
-  wrap.innerHTML = '';
-  state.channels.forEach((c) => {
-    const mode = MODE_INFO[c.mode] || MODE_INFO.ops;
-    const b = el('button', `ch ${c.id === state.activeChannelId ? 'on' : ''}`);
-    b.innerHTML = `${c.emoji} <b>${esc(c.name)}</b> <small>${mode.label}</small>`;
-    b.title = mode.desc;
-    b.addEventListener('click', () => h.onSelectChannel?.(c.id));
-    wrap.appendChild(b);
-  });
-  const add = el('button', 'ch ch-add', '+ 새 채널');
-  add.addEventListener('click', () => openChannelModal());
-  wrap.appendChild(add);
-}
-
-export function renderAgents(state) {
-  const wrap = h.els.agentList;
-  wrap.innerHTML = '';
-  state.agents.forEach((a) => {
-    const node = el('div', 'agent');
-    node.innerHTML = `
-      <div class="avatar ${a._busy ? 'busy' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .34)};color:${a.color}">${a.emoji || '🤖'}</div>
-      <div class="agent-met">
-        <div class="agent-name"><span>${esc(a.name)}</span>${a.id === leadIdOf(state.agents) ? '<span class="tag-captain">Lead</span>' : ''}</div>
-        <div class="agent-role">${a._busy ? '<span style="color:var(--warn)">작업 중…</span>' : esc(a.roleKo || a.role || '')}</div>
-      </div>
-      <button class="agent-edit" aria-label="${esc(a.name)} 수정">
-        <svg viewBox="0 0 24 24" fill="none"><path d="M4 20h4l10-10-4-4L4 16v4z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-      </button>`;
-    node.querySelector('.agent-met').addEventListener('click', () => insertMention(a.name));
-    node.querySelector('.avatar').addEventListener('click', () => insertMention(a.name));
-    node.querySelector('.agent-edit').addEventListener('click', (e) => { e.stopPropagation(); h.onEditAgentClick?.(a.id); });
-    wrap.appendChild(node);
-  });
-
-  // 상단 참여자 아이콘 — PC 는 전원, 모바일은 앞 4명 + 나머지 인원 배지(넘치면 가로 스크롤).
-  const limit = window.matchMedia('(max-width: 880px)').matches ? 4 : 8;
-  const shown = state.agents.slice(0, limit);
-  const rest = state.agents.length - shown.length;
-  h.els.avatarStack.innerHTML = shown
-    .map((a) => `<span class="mini" style="background:${hexA(a.color, .18)};color:${a.color}" title="${esc(a.name)} · ${esc(a.roleKo || a.role || '')}">${a.emoji || '🤖'}</span>`)
-    .join('') + (rest > 0 ? `<span class="mini more" title="${esc(state.agents.map((a) => a.name).join(', '))}">+${rest}</span>` : '');
-  h.els.avatarStack.title = `${state.agents.length}명 참여 · ${state.agents.map((a) => a.name).join(', ')}`;
-}
-
-export function renderHeader(state) {
-  const ch = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-  if (!ch) return;
-  const mode = MODE_INFO[ch.mode] || MODE_INFO.ops;
-  h.els.roomTitle.textContent = `${ch.emoji} ${ch.name}`;
-  const activeStage = Object.entries(ch.stages || {}).find(([, v]) => v === 'active');
-  const stageName = activeStage ? STAGES.find((s) => s.id === activeStage[0])?.name : '';
-  h.els.roomSub.textContent = ch._busy
-    ? `${state.agents.length}명 참여 · ${stageName || '작업'} 중`
-    : `${state.agents.length}명 참여 · ${mode.label}`;
-  h.els.liveDot.classList.toggle('busy', !!ch._busy);
-}
-
-export function renderMode(settings) {
-  const connected = PROVIDERS.filter((p) => hasKey(settings, p.id));
-  const demo = settings.demo || !connected.length;
-  h.els.modePill.classList.toggle('live', !demo);
-  h.els.modeLabel.textContent = demo ? '데모 모드' : settings.model;
-  h.els.modePill.title = demo
-    ? '설정에서 API 키를 연결하거나 데모 모드를 전환합니다'
-    : `${connected.map((p) => p.name).join(' · ')} 연결됨 · 기본 모델 ${settings.model}`;
-  const note = document.getElementById('sideFootNote');
-  if (note) {
-    note.textContent = demo
-      ? '데모 모드 · API 키 없이 체험 중'
-      : `${connected.map((p) => p.short).join(' · ')} 연결됨 · 기본 ${settings.model}`;
-  }
-}
-
-function renderSuggestions() {
-  const wrap = h.els.suggestRow;
-  wrap.innerHTML = '';
-  QUICK_CHIPS.forEach((text) => {
-    const b = el('button', 'sug', esc(text));
-    b.addEventListener('click', () => { h.els.input.value = text; autoGrow(h.els.input); h.els.input.focus(); });
-    wrap.appendChild(b);
-  });
-}
-
-export function renderComposerHints(state) {
-  const demo = state.settings.demo || !hasAnyKey(state.settings);
-  const model = state.settings.model;
-  h.els.hintRight.textContent = demo ? 'DEMO · 실제 API 없이 시뮬레이션' : `${providerById(providerOfModel(model)).short} · ${model}`;
-}
-
-/* ---------------- 메시지 ---------------- */
-export function renderMessages(state) {
-  const ch = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-  if (!ch) return;
-  const box = h.els.messages;
-  box.innerHTML = '';
-  nodeMap.clear();
-  currentNode = null;
-
-  if (!ch.messages.length) { box.appendChild(emptyState(ch)); return; }
-
-  const wrap = el('div', 'msg-wrap');
-  ch.messages.forEach((m) => wrap.appendChild(buildMessage(m)));
-  box.appendChild(wrap);
-  scrollBottom();
-}
-
-function emptyState(ch) {
-  const mode = MODE_INFO[ch.mode] || MODE_INFO.ops;
-  const samples = SAMPLE_PROMPTS[ch.mode] || SAMPLE_PROMPTS.ops;
-  const box = el('div', 'empty');
-  box.innerHTML = `
-    <div class="empty-mark">${ch.emoji || '⚡'}</div>
-    <h2>${esc(ch.name)}</h2>
-    <p>${esc(ch.welcome || mode.desc)}</p>
-    <div class="empty-line">
-      ${agentsRef.map((a) => `<span class="chip-agent"><i style="background:${a.color}"></i>${esc(a.name)}</span>`).join('')}
-    </div>
-    <div class="cards">
-      ${samples.map((p, i) => `<button class="card-prompt" data-sample="${i}"><b>${p.emoji} ${esc(p.title)}</b><span>${esc(p.desc)}</span></button>`).join('')}
-    </div>`;
-  box.querySelectorAll('[data-sample]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      h.els.input.value = samples[Number(btn.dataset.sample)].prompt;
-      autoGrow(h.els.input);
-      h.els.input.focus();
-    });
-  });
-  return box;
-}
-
-function buildMessage(m) {
-  const id = m.id || `m_${Math.random().toString(36).slice(2)}`;
-  let node;
-
-  if (m.role === 'user') {
-    node = el('div', 'msg user');
-    node.innerHTML = `<div class="msg-main"><div class="msg-body">${renderMarkdown(m.text, { agents: agentsRef })}</div></div>`;
-  } else if (m.role === 'notice') {
-    node = el('div', 'notice', `<svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5m0 3h.01M10.3 3.9L2.7 17a2 2 0 001.7 3h15.2a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${esc(m.text)}</span>`);
-    node.dataset.id = id;
-    nodeMap.set(id, node);
-    return node;
-  } else {
-    const a = agentsRef.find((x) => x.id === m.agentId) || { name: '에이전트', roleKo: '', color: '#8b8b96', emoji: '🤖' };
-    const isFinal = m.kind === 'final';
-    const isPlan = m.kind === 'plan';
-    // 이 메시지가 실제로 호출한 모델 (저장된 값 → 에이전트 배정 → 기본 모델)
-    const model = m.model || (a.model || '');
-    const provider = model ? providerById(providerOfModel(model)) : null;
-    node = el('div', `msg agent ${a.id === leadIdOf(agentsRef) ? 'mgr' : ''} ${isFinal ? 'final' : ''}`);
-    node.innerHTML = `
-      <div class="msg-avatar ${a.id === leadIdOf(agentsRef) ? 'captain' : ''}" style="background:${hexA(a.color, .16)};border-color:${hexA(a.color, .32)};color:${a.color}">${a.emoji || '🤖'}</div>
-      <div class="msg-main">
-        <div class="msg-head">
-          <span class="msg-name">${esc(a.name)}</span>
-          <span class="role-tag" style="color:${a.color}">${esc(a.roleKo || a.role || '')}</span>
-          ${model ? `<span class="model-tag" title="${esc(provider ? provider.name : '')}"><i style="background:${provider ? provider.color : '#8b8b96'}"></i>${esc(model)}</span>` : ''}
-          ${isFinal ? '<span class="msg-flag">최종 결과물</span>' : ''}
-          ${isPlan ? '<span class="msg-flag" style="background:rgba(124,108,255,.16);color:#8e81ff">계획</span>' : ''}
-          <span class="msg-time">${time(m.ts)}</span>
-        </div>
-        <div class="msg-body">${renderMarkdown(m.text || '', { agents: agentsRef })}</div>
-        ${isFinal ? actionBar(m) : ''}
-      </div>`;
-  }
-  node.dataset.id = id;
-  nodeMap.set(id, node);
-  return node;
-}
-
-function actionBar(m) {
-  return `<div class="msg-actions">
-    <button class="act" data-act="copy" data-id="${m.id}"><svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M15 5.5A2.5 2.5 0 0012.5 3H6a2.5 2.5 0 00-2.5 2.5V13" stroke="currentColor" stroke-width="1.7"/></svg>복사</button>
-    <button class="act" data-act="download" data-id="${m.id}"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v10m0 0l3.5-3.5M12 14l-3.5-3.5M5 18v1.5h14V18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>다운로드</button>
-  </div>`;
-}
-
-export function appendMessage(m, { streaming = false } = {}) {
-  const box = h.els.messages;
-  box.querySelector('.empty')?.remove();
-  let wrap = box.querySelector('.msg-wrap');
-  if (!wrap) { wrap = el('div', 'msg-wrap'); box.appendChild(wrap); }
-  const node = buildMessage(m);
-  wrap.appendChild(node);
-  if (streaming) {
-    currentNode = node.querySelector('.msg-body');
-    currentNode.innerHTML = `<span class="typing"><i></i><i></i><i></i></span><span class="typing-txt">생각 중…</span>`;
-  }
-  scrollBottom();
-  return node;
-}
-
-let streamingRaf = 0;
-const pendingRender = new Map();
-
-/**
- * 스트리밍 텍스트 반영.
- * RAF 콜백이 "그 시점의 currentNode" 를 읽으면, 응답이 빠를 때(SSE 버스트)
- * 다음 에이전트 말풍선에 이전 텍스트가 들어가는 문제가 생깁니다.
- * 그래서 **노드와 텍스트를 세트로** 모아 두고 한 프레임에 모두 반영합니다.
- */
-export function updateStreaming(text) {
-  if (!currentNode) return;
-  pendingRender.set(currentNode, text);
-  if (streamingRaf) return;
-  streamingRaf = requestAnimationFrame(() => {
-    streamingRaf = 0;
-    pendingRender.forEach((t, node) => {
-      if (node && node.isConnected) node.innerHTML = renderMarkdown(t, { agents: agentsRef });
-    });
-    pendingRender.clear();
-    scrollBottom();
-  });
-}
-
-export function endStreaming(m) {
-  const node = nodeMap.get(m.id) || currentNode?.closest('.msg');
-  if (!node) { currentNode = null; return; }
-  const body = node.querySelector('.msg-body');
-  if (body) {
-    if (!String(m.text || '').trim()) {
-      body.innerHTML = '<span style="color:var(--muted)">응답을 받지 못했습니다.</span>';
-    } else {
-      // 프레임 타이밍과 무관하게 최종 텍스트를 확정합니다.
-      body.innerHTML = renderMarkdown(m.text, { agents: agentsRef });
-    }
-  }
-  if (m.kind === 'final') {
-    const main = node.querySelector('.msg-main');
-    if (main && !main.querySelector('.msg-actions')) main.insertAdjacentHTML('beforeend', actionBar(m));
-  }
-  currentNode = null;
-  scrollBottom();
-}
-
-export function errorNotice(text) {
-  const box = h.els.messages;
-  let wrap = box.querySelector('.msg-wrap');
-  if (!wrap) { wrap = el('div', 'msg-wrap'); box.appendChild(wrap); }
-  wrap.appendChild(buildMessage({ id: `n_${Date.now()}`, role: 'notice', text }));
-  scrollBottom();
-}
-
-/* ---------------- 워크플로우 ---------------- */
-export function renderStages(ch) {
-  if (!ch) return;
-  const stages = ch.stages || {};
-  const done = STAGES.filter((s) => stages[s.id] === 'done').length;
-  const pct = Math.round((done / STAGES.length) * 100);
-  const active = STAGES.find((s) => stages[s.id] === 'active');
-
-  h.els.progressBar.style.width = `${pct}%`;
-  h.els.stagePct.textContent = `${pct}%`;
-  h.els.stageHeadValue.textContent = active ? `${active.name} 진행 중` : (done ? '완료' : '대기 중');
-
-  const html = STAGES.map((s) => {
-    const st = stages[s.id] || 'idle';
-    const agent = agentsRef.find((a) => a.stage === s.id);
-    return `<div class="step ${st}">
-      <div class="step-dot">${st === 'done' ? '✓' : ''}</div>
-      <div class="step-txt">
-        <div class="step-name">${s.name}${st === 'active' && agent ? ` · <span style="color:${agent.color}">${esc(agent.name)}</span>` : ''}</div>
-        <div class="step-sub">${st === 'idle' ? esc(s.sub) : (st === 'done' ? '완료' : '작업 중…')}</div>
-      </div>
-    </div>`;
-  }).join('');
-  h.els.stageList.innerHTML = html;
-  h.els.stageListMobile.innerHTML = html;
-
-  h.els.msumBar.style.width = `${pct}%`;
-  h.els.msumValue.textContent = active ? `${active.name} · 진행 중` : (done ? `${STAGES.length}단계 완료` : '대기 중');
-
-  const plan = ch.plan || [];
-  if (!plan.length) {
-    h.els.planSteps.innerHTML = '<div class="plan-empty">아직 지시가 없습니다.<br />메시지를 보내면 대장이 계획을 세웁니다.</div>';
-  } else {
-    h.els.planSteps.innerHTML = plan.map((p) => {
-      const a = agentsRef.find((x) => x.id === p.agentId) || { name: p.agentId, emoji: '🤖', color: '#8b8b96' };
-      const stat = p.status === 'done' ? '완료' : p.status === 'active' ? '진행' : '대기';
-      const model = p.model || a.model || stateRef?.settings?.model || '';
-      return `<div class="plan-item ${p.status || ''}">
-        <span class="pi-ava" style="background:${hexA(a.color, .18)};color:${a.color}">${a.emoji || '🤖'}</span>
-        <span><span class="pi-b">${esc(a.name)}</span><br />${esc(p.task || '')}${model ? `<br /><span class="pi-model">${esc(model)}</span>` : ''}</span>
-        <span class="pi-status">${stat}</span>
-      </div>`;
-    }).join('');
-  }
-
-  const mode = MODE_INFO[ch.mode] || MODE_INFO.ops;
-  h.els.channelMeta.innerHTML = `
-    <span class="pm">모드 <b>${mode.label}</b></span>
-    <span class="pm">메시지 <b>${ch.messages.length}</b></span>
-    <span class="pm">산출물 <b>${(ch.artifacts || []).length}</b></span>
-    <span class="pm">호출 <b>${ch.usage?.calls || 0}</b></span>`;
-}
-
-/* ---------------- @멘션 바 ---------------- */
-export function renderMentionBar(state) {
-  const wrap = h.els.mentionBar;
-  const busyAgent = state.agents.find((a) => a._busy);
-  wrap.innerHTML = `<span class="mb-label">지목</span>
-    <button class="mb mb-all" data-name="all">@all</button>
-    ${state.agents.map((a) => `<button class="mb" data-name="${esc(a.name)}"><span class="mb-dot" style="background:${a.color}"></span><b>@${esc(a.name)}</b></button>`).join('')}
-    <span class="mb-status">${busyAgent ? `${esc(busyAgent.name)} 작업 중…` : '대기 중'}</span>`;
-  wrap.querySelectorAll('[data-name]').forEach((b) => {
-    b.addEventListener('click', () => {
-      if (b.dataset.name === 'all') {
-        const ta = h.els.input;
-        ta.value = `${ta.value}${ta.value && !/\s$/.test(ta.value) ? ' ' : ''}@all `;
-      } else {
-        insertMention(b.dataset.name);
-      }
-      autoGrow(h.els.input);
-      h.els.input.focus();
-    });
-  });
-}
-
-/* ---------------- 작업실 ---------------- */
-function setScope(scope) {
-  artifactScope = scope;
-  h.els.scopeThis.classList.toggle('on', scope === 'this');
-  h.els.scopeAll.classList.toggle('on', scope === 'all');
-  renderArtifacts(stateRef);
-}
-
-export function renderArtifacts(state) {
-  if (!state) return;
-  const grid = h.els.artifactGrid;
-  const ch = state.channels.find((c) => c.id === state.activeChannelId);
-  const list = [];
-  state.channels.forEach((c) => {
-    if (artifactScope === 'this' && c.id !== ch?.id) return;
-    (c.artifacts || []).forEach((a) => list.push({ ...a, channelName: c.name, channelEmoji: c.emoji }));
-  });
-  list.sort((a, b) => b.createdAt - a.createdAt);
-
-  if (!list.length) {
-    grid.innerHTML = `<div class="ar-empty"><b>아직 산출물이 없습니다.</b><br />${artifactScope === 'this' ? '이 채널에서' : '어떤 채널에서든'} 대장이 최종 결과물을 내면 자동으로 저장됩니다.</div>`;
-    return;
-  }
-
-  grid.innerHTML = list.map((a) => {
-    const ag = state.agents.find((x) => x.id === a.agentId) || { name: '에이전트', emoji: '🤖', color: '#8b8b96' };
-    const preview = String(a.text || '')
-      .split('\n')
-      .filter((l) => !/^\s*\|?[\s:|-]{3,}\|?[\s:|-]*$/.test(l))
-      .join('\n')
-      .replace(/^#{1,6}\s*최종 결과물\s*/m, '')
-      .replace(/[#>*`]/g, '')
-      .replace(/\|/g, ' · ')
-      .replace(/\n{2,}/g, '\n')
-      .trim()
-      .slice(0, 240);
-    const kindLabel = a.kind === 'code' ? 'CODE' : a.kind === 'plan' ? 'PLAN' : 'DOC';
-    return `<button class="artifact" data-artifact="${a.id}">
-      <div class="ar-top"><span class="ar-kind ${a.kind}">${kindLabel}</span><span class="ar-time">${new Date(a.createdAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })} ${time(a.createdAt)}</span></div>
-      <h3>${esc(a.title)}</h3>
-      <div class="ar-prev">${esc(preview)}</div>
-      <div class="ar-foot">
-        <span class="ar-ava" style="background:${hexA(ag.color, .18)};color:${ag.color}">${ag.emoji}</span>
-        <span>${esc(ag.name)}</span><span>·</span><span>${esc(a.channelEmoji || '')} ${esc(a.channelName || '')}</span>
-      </div>
-    </button>`;
-  }).join('');
-}
-
-function findArtifact(id) {
-  for (const c of stateRef.channels) {
-    const a = (c.artifacts || []).find((x) => x.id === id);
-    if (a) return { ...a, channelName: c.name, channelEmoji: c.emoji };
-  }
-  return null;
-}
-
-export function openArtifact(art) {
-  if (!art) return;
-  currentNode = art;
-  const ag = agentsRef.find((x) => x.id === art.agentId);
-  h.els.artifactTitle.textContent = art.title;
-  h.els.artifactMeta.textContent = `${art.channelEmoji || ''} ${art.channelName || ''} · ${ag?.name || '에이전트'} · ${new Date(art.createdAt).toLocaleString('ko-KR')}`;
-  h.els.artifactBody.innerHTML = renderMarkdown(art.text, { agents: agentsRef });
-  h.els.artifactModal.hidden = false;
-}
-
-/** 에이전트 현황 카드의 모델 바로 변경 select */
-function modelSwitchOptions(current) {
-  const groups = PROVIDERS.map((p) => {
-    const opts = MODELS.filter((m) => m.provider === p.id)
-      .map((m) => `<option value="${m.id}"${m.id === current ? ' selected' : ''}>${m.id}</option>`)
-      .join('');
-    return `<optgroup label="${esc(p.name)}">${opts}</optgroup>`;
-  }).join('');
-  const extra = current && !MODELS.some((m) => m.id === current)
-    ? `<option value="${esc(current)}" selected>${esc(current)} (커스텀)</option>`
-    : '';
-  return `${extra}${groups}<option value="__custom__">직접 입력…</option>`;
-}
-
-/* ---------------- 에이전트 현황 ---------------- */
-export function renderAgentStatus(state) {
-  if (!state) return;
-  const ch = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-  const u = ch?.usage || { calls: 0, in: 0, out: 0, byAgent: {} };
-
-  // 에이전트별 실제 모델(사용 기록에 남은 모델 → 배정 모델 → 기본 모델)
-  const rows = state.agents.map((a) => {
-    const au = u.byAgent?.[a.id] || { calls: 0, in: 0, out: 0 };
-    const model = au.model || a.model || state.settings.model;
-    const price = priceOf(model);
-    const cost = (au.in / 1e6) * price.in + (au.out / 1e6) * price.out;
-    return { a, au, model, price, cost, provider: providerById(providerOfModel(model)) };
-  });
-  const totalCost = rows.reduce((s, r) => s + r.cost, 0);
-  const modelsUsed = [...new Set(rows.map((r) => r.model))];
-
-  h.els.usageSub.textContent = `${ch?.emoji || ''} ${ch?.name || ''} 채널 · 모델별 단가 적용 (${modelsUsed.length}개 모델)`;
-  h.els.usageStrip.innerHTML = `
-    <div class="us"><div class="us-k">호출</div><div class="us-v">${u.calls || 0}</div><div class="us-s">LLM 요청 수</div></div>
-    <div class="us"><div class="us-k">입력 토큰</div><div class="us-v">${nfmt(u.in)}</div><div class="us-s">프롬프트 + 맥락</div></div>
-    <div class="us"><div class="us-k">출력 토큰</div><div class="us-v">${nfmt(u.out)}</div><div class="us-s">에이전트 답변</div></div>
-    <div class="us"><div class="us-k">추정 비용</div><div class="us-v">${usd(totalCost)}</div><div class="us-s">모델별 합산</div></div>`;
-
-  const totalCalls = Math.max(1, u.calls || 1);
-  h.els.agentCards.innerHTML = rows.map(({ a, au, model, cost, provider }) => {
-    const msgs = (ch?.messages || []).filter((m) => m.agentId === a.id && m.text);
-    const mentions = (ch?.messages || []).filter((m) => m.role === 'agent' && m.agentId !== a.id && String(m.text).includes(`@${a.name}`)).length;
-    const last = msgs.length ? Math.max(...msgs.map((m) => m.ts || 0)) : 0;
-    const share = Math.round((au.calls / totalCalls) * 100);
-    return `<div class="agc ${a._busy ? 'working' : ''}">
-      <div class="agc-top">
-        <span class="agc-ava" style="background:${hexA(a.color, .16)};color:${a.color}">${a.emoji || '🤖'}</span>
-        <span><span class="agc-name">${esc(a.name)}${a.id === leadIdOf(state.agents) ? '<span class="tag-captain">Lead</span>' : ''}</span><span class="agc-role">${esc(a.roleKo || a.role)}</span></span>
-        <span class="agc-state ${a._busy ? 'working' : ''}">${a._busy ? '작업 중' : '대기'}</span>
-      </div>
-      <div class="agc-model" title="모델을 바로 바꿀 수 있습니다">
-        <i style="background:${provider.color}"></i>
-        <select data-switch="${a.id}" data-current="${esc(model)}" aria-label="${esc(a.name)} 담당 모델">${modelSwitchOptions(model)}</select>
-        <span class="agc-prov">${esc(provider.short)}</span>
-      </div>
-      <div class="agc-stats">
-        <div class="agc-stat"><b>${au.calls || 0}</b><span>호출</span></div>
-        <div class="agc-stat"><b>${msgs.length}</b><span>답변</span></div>
-        <div class="agc-stat"><b>${mentions}</b><span>받은 @</span></div>
-      </div>
-      <div class="agc-bar"><i style="width:${share}%"></i></div>
-      <div class="agc-foot">
-        <span>토큰 ${nfmt(au.in)} / ${nfmt(au.out)}</span>
-        <span>${last ? time(last) : '—'}</span>
-      </div>
-      <div class="agc-foot">
-        <span>추정 ${usd(cost)}</span>
-        <span class="agc-foot-acts">
-          <button class="btn-ghost xs" data-editagent="${a.id}">모델 변경</button>
-          <button class="btn-ghost xs" data-mention="${esc(a.name)}">지목하기</button>
-        </span>
-      </div>
-    </div>`;
-  }).join('');
-
-  h.els.agentCards.querySelectorAll('[data-mention]').forEach((b) => {
-    b.addEventListener('click', () => { h.onGoChat?.(); insertMention(b.dataset.mention); });
-  });
-  h.els.agentCards.querySelectorAll('[data-editagent]').forEach((b) => {
-    b.addEventListener('click', () => h.onEditAgentClick?.(b.dataset.editagent));
-  });
-  h.els.agentCards.querySelectorAll('[data-switch]').forEach((sel) => {
-    sel.addEventListener('change', () => {
-      if (sel.value === '__custom__') {
-        sel.value = sel.dataset.current;
-        h.onEditAgentClick?.(sel.dataset.switch);
-        return;
-      }
-      h.onQuickModel?.(sel.dataset.switch, sel.value);
-    });
-  });
-}
-
-/* ---------------- 공유 메모 ---------------- */
-export function renderMemo(state) {
-  if (!state) return;
-  const ch = state.channels.find((c) => c.id === state.activeChannelId) || state.channels[0];
-  if (!ch) return;
-  h.els.memoBrief.value = ch.memo?.brief || '';
-  h.els.memoRules.value = ch.memo?.rules || '';
-  h.els.memoSub.textContent = `${ch.emoji} ${ch.name} · 이 채널의 모든 에이전트가 답변 전에 참고합니다.`;
-}
-
-/* ---------------- 탭 ---------------- */
-export function setView(id) {
-  const map = { chat: h.els.viewChat, workroom: h.els.viewWorkroom, agents: h.els.viewAgents, memo: h.els.viewMemo };
-  Object.entries(map).forEach(([k, node]) => { node.hidden = k !== id; });
-  h.els.tabs.querySelectorAll('.tab').forEach((b, i) => b.classList.toggle('on', TABS[i].id === id));
-  h.els.composer && (h.els.composer.style.display = id === 'chat' ? '' : 'none');
-  if (id === 'chat') scrollBottom();
-}
-
-/* ---------------- 상태 ---------------- */
-export function setBusy(busy) {
-  h.els.sendBtn.hidden = !!busy;
-  h.els.stopBtn.hidden = !busy;
-  h.els.input.placeholder = busy ? '에이전트들이 작업 중입니다…' : '무엇을 함께 만들까요?';
-}
-
-export function setTheme(theme, persist = true) {
-  document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'light' ? '#f5f5f8' : '#08080b');
-  h.els.themeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.theme === theme));
-  if (persist) h.onThemeChange?.(theme);
-}
-
-/* ------------------------------------------------------------------ */
-/* 입력                                                                */
-/* ------------------------------------------------------------------ */
-function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 170)}px`; }
-function submit() { const t = h.els.input.value.trim(); if (t) h.onSend?.(t); }
-
-function onInputKeydown(e) {
-  if (mentionState) {
-    if (e.key === 'ArrowDown') { e.preventDefault(); mentionState.index = (mentionState.index + 1) % mentionState.list.length; paintMention(); return; }
-    if (e.key === 'ArrowUp') { e.preventDefault(); mentionState.index = (mentionState.index - 1 + mentionState.list.length) % mentionState.list.length; paintMention(); return; }
-    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); applyMention(mentionState.list[mentionState.index]); return; }
-  }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
-}
-
-function updateMentionMenu() {
-  const ta = h.els.input;
-  const caret = ta.selectionStart ?? ta.value.length;
-  const m = ta.value.slice(0, caret).match(/@([0-9A-Za-z가-힣_]*)$/);
-  if (!m) { hideMentionMenu(); return; }
-  const q = m[1];
-  const list = agentsRef.filter((a) => (q ? a.name.includes(q) : true)).slice(0, 5);
-  if (!list.length) { hideMentionMenu(); return; }
-  mentionState = { start: caret - m[0].length, end: caret, list, index: 0 };
-  paintMention();
-}
-
-function paintMention() {
-  let menu = document.getElementById('mentionMenu');
-  if (!menu) {
-    menu = el('div', 'mention-menu');
-    menu.id = 'mentionMenu';
-    h.els.inputShell.parentElement.appendChild(menu);
-    menu.addEventListener('mousedown', (e) => {
-      const item = e.target.closest('[data-mi]');
-      if (!item) return;
-      e.preventDefault();
-      applyMention(mentionState?.list[Number(item.dataset.mi)]);
-    });
-  }
-  menu.innerHTML = mentionState.list.map((a, i) => `
-    <div class="mi ${i === mentionState.index ? 'on' : ''}" data-mi="${i}">
-      <span class="mi-a" style="background:${hexA(a.color, .18)};color:${a.color}">${a.emoji || '🤖'}</span>
-      <span class="mi-n">${esc(a.name)}</span><span class="mi-r">${esc(a.roleKo || '')}</span>
-    </div>`).join('');
-  menu.hidden = false;
-}
-
-function hideMentionMenu() {
-  mentionState = null;
-  const menu = document.getElementById('mentionMenu');
-  if (menu) menu.hidden = true;
-}
-
-function applyMention(agent) {
-  if (!agent || !mentionState) return;
-  const ta = h.els.input;
-  const before = ta.value.slice(0, mentionState.start);
-  const after = ta.value.slice(mentionState.end);
-  ta.value = `${before}@${agent.name} ${after}`.replace(/\s+$/, ' ');
-  const pos = before.length + agent.name.length + 2;
-  ta.setSelectionRange(pos, pos);
-  ta.focus();
-  hideMentionMenu();
-  autoGrow(ta);
-}
-
-export function insertMention(name) {
-  const ta = h.els.input;
-  const pos = ta.selectionStart ?? ta.value.length;
-  const before = ta.value.slice(0, pos);
-  const after = ta.value.slice(pos);
-  const pad = before && !/\s$/.test(before) ? ' ' : '';
-  ta.value = `${before}${pad}@${name} ${after}`;
-  const np = before.length + pad.length + name.length + 2;
-  ta.setSelectionRange(np, np);
-  ta.focus();
-  autoGrow(ta);
-  if (window.matchMedia('(max-width:880px)').matches) {
-    h.els.sidebar.classList.remove('open');
-    h.els.backdrop.hidden = true;
-  }
-}
-
-export const setDraft = (t) => { h.els.input.value = t || ''; autoGrow(h.els.input); h.els.input.focus(); };
-export const clearDraft = () => { h.els.input.value = ''; autoGrow(h.els.input); };
-export const focusInput = () => h.els.input.focus();
-export const scrollBottom = () => { h.els.messages.scrollTop = h.els.messages.scrollHeight; };
-
-/* ------------------------------------------------------------------ */
-/* 모달                                                                */
-/* ------------------------------------------------------------------ */
-function openModal(id) { document.getElementById(id).hidden = false; }
-function closeModal(id) { document.getElementById(id).hidden = true; }
-
-export function openSettings(settings) {
-  PROVIDERS.forEach((p) => {
-    const cfg = settings.providers?.[p.id] || {};
-    const key = h.els.keyInputs[p.id];
-    const base = h.els.baseInputs[p.id];
-    if (key) { key.value = cfg.apiKey || ''; key.type = 'password'; }
-    if (base) base.value = cfg.baseUrl || DEFAULT_SETTINGS.providers[p.id].baseUrl;
-    const reveal = document.querySelector(`[data-reveal="${p.id}"]`);
-    if (reveal) reveal.textContent = '보기';
-    paintProviderState(h.els, p.id);
-    paintTestResult(h.els, p.id, '', '');
-  });
-  h.els.modelInput.value = settings.model || DEFAULT_SETTINGS.model;
-  renderSettingsAgents(stateRef);
-  h.els.demoToggle.checked = !!settings.demo;
-  h.els.tempInput.value = settings.temperature ?? 0.8;
-  h.els.tempValue.textContent = Number(settings.temperature ?? 0.8).toFixed(1);
-  h.els.themeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.theme === (settings.theme || 'dark')));
-  openModal('settingsModal');
 }
 
 function readSettingsForm() {
-  const theme = h.els.themeSeg.querySelector('button.on')?.dataset.theme || 'dark';
   const providers = {};
   PROVIDERS.forEach((p) => {
     providers[p.id] = {
-      apiKey: (h.els.keyInputs[p.id]?.value || '').trim(),
-      baseUrl: (h.els.baseInputs[p.id]?.value || '').trim() || DEFAULT_SETTINGS.providers[p.id].baseUrl,
+      apiKey: els.keyInputs[p.id].value.trim(),
+      baseUrl: els.baseInputs[p.id].value.trim() || DEFAULT_SETTINGS.providers[p.id].baseUrl,
     };
   });
   return {
     providers,
-    model: h.els.modelInput.value.trim() || DEFAULT_SETTINGS.model,
-    demo: h.els.demoToggle.checked,
-    temperature: Number(h.els.tempInput.value),
-    theme,
+    model: els.modelInput.value.trim() || DEFAULT_SETTINGS.model,
+    demo: els.demoToggle.checked,
+    temperature: Number(els.tempInput.value),
+    speed: Number(els.speedInput.value) || 1,
+    reviewLoop: els.reviewToggle.checked,
+    keyStorage: els.keyStorageSeg.querySelector('[aria-checked="true"]')?.dataset.keystore || 'local',
+    theme: els.themeSeg.querySelector('button.on')?.dataset.themeOpt || 'dark',
     agents: readSettingsAgents(),
   };
 }
 
-export function openAgentModal(agent) {
-  const isEdit = !!agent;
-  h.els.agentModalTitle.textContent = isEdit ? '에이전트 수정' : '새 에이전트';
-  h.els.agentEmoji.value = agent?.emoji || '🤖';
-  h.els.agentName.value = agent?.name || '';
-  h.els.agentRole.value = agent?.role || '';
-  h.els.agentColor.value = agent?.color || '#6ee7f9';
-  h.els.agentStage.innerHTML = STAGES.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
-  h.els.agentStage.value = agent?.stage || 'create';
-  h.els.agentSystem.value = agent?.system || '';
-  // 새 에이전트는 설정의 기본 모델을 미리 골라 둡니다(불필요한 과금 방지).
-  const initialModel = agent?.model || stateRef?.settings?.model || DEFAULT_SETTINGS.model;
-  h.els.agentProvider.value = providerOfModel(initialModel);
-  fillAgentModelSelect(h.els, h.els.agentProvider.value, initialModel);
-  h.els.deleteAgentBtn.hidden = !isEdit || agent?.id === leadIdOf(agentsRef);
-  h.els.agentModal.dataset.editing = agent?.id || '';
-  openModal('agentModal');
-  setTimeout(() => h.els.agentName.focus(), 60);
+/* ---------------- 에이전트 ---------------- */
+function currentAgentModel() {
+  const sel = els.agentModelSelect.value;
+  return sel === '__custom__' ? els.agentModelInput.value.trim() : sel;
 }
 
-export const closeAgentModal = () => closeModal('agentModal');
+function paintAgentModelHelp() {
+  const picked = currentAgentModel();
+  if (!picked) { els.agentModelHelp.textContent = `비우면 기본 모델(${S?.settings?.model || DEFAULT_SETTINGS.model})을 사용합니다.`; return; }
+  const provider = providerById(providerOfModel(picked));
+  const known = modelMeta(picked);
+  const price = priceOf(picked);
+  const keyNote = S && !hasKey(S.settings, provider.id) && hasAnyKey(S.settings)
+    ? ` · ${provider.name} 키가 없어 실제로는 키가 있는 모델로 대체됩니다.` : '';
+  const avail = S?.settings?.models?.[provider.id];
+  const availNote = avail?.length && !avail.includes(picked) ? ' · ⚠ 연결 테스트 목록에 없는 모델입니다(404 가능)' : avail?.length ? ' · ✓ 이 키로 사용 가능' : '';
+  els.agentModelHelp.textContent = `${provider.name}${known ? ` · ${known.label}` : ' · 직접 입력한 커스텀 ID'} · 1M 토큰당 $${price.in} / $${price.out}(추정)${keyNote}${availNote}`;
+}
+
+function fillAgentModelSelect(provider, currentModel = '') {
+  const list = MODELS.filter((m) => m.provider === provider);
+  const known = list.some((m) => m.id === currentModel);
+  els.agentModelSelect.innerHTML = [
+    ...list.map((m) => `<option value="${m.id}">${m.id} — ${esc(m.label)}</option>`),
+    '<option value="__custom__">직접 입력 (목록에 없는 모델 ID)…</option>',
+  ].join('');
+  if (known) els.agentModelSelect.value = currentModel;
+  else if (currentModel) els.agentModelSelect.value = '__custom__';
+  else els.agentModelSelect.value = list[0]?.id || '__custom__';
+  const custom = els.agentModelSelect.value === '__custom__';
+  els.agentCustomWrap.hidden = !custom;
+  els.agentModelInput.value = custom && !known ? (currentModel || '') : '';
+  paintAgentModelHelp();
+}
+
+export function openAgentModal(agent) {
+  const isEdit = !!agent;
+  els.agentModalTitle.textContent = isEdit ? `${agent.name} 편집` : '새 에이전트';
+  els.agentModalSub.textContent = isEdit ? (agent.id === leadId() ? '팀의 대장입니다. 계획과 최종 종합을 맡습니다.' : '이름·모델·임무를 바꾸면 다음 답변부터 적용됩니다.') : '팀에 새 전문가를 들입니다.';
+  els.agentEmoji.value = agent?.emoji || '🤖';
+  els.agentName.value = agent?.name || '';
+  els.agentRole.value = agent?.roleKo || agent?.role || '';
+  els.agentColor.value = safeColor(agent?.color, '#6ee7f9');
+  els.agentStage.value = agent?.stage || 'create';
+  els.agentSystem.value = agent?.system || '';
+  els.agentPreview.textContent = els.agentEmoji.value;
+  els.agentPreview.style.setProperty('--c', els.agentColor.value);
+  const initialModel = agent?.model || S?.settings?.model || DEFAULT_SETTINGS.model;
+  els.agentProvider.value = providerOfModel(initialModel);
+  fillAgentModelSelect(els.agentProvider.value, initialModel);
+  els.deleteAgentBtn.hidden = !isEdit || agent?.id === leadId();
+  els.agentModal.dataset.editing = agent?.id || '';
+  openModal('agentModal');
+  setTimeout(() => els.agentName.focus(), 40);
+}
 
 function readAgentForm() {
+  const role = els.agentRole.value.trim();
   return {
-    id: h.els.agentModal.dataset.editing || '',
-    emoji: h.els.agentEmoji.value.trim() || '🤖',
-    name: h.els.agentName.value.trim(),
-    role: h.els.agentRole.value.trim() || 'Agent',
-    roleKo: h.els.agentRole.value.trim() || '전문 에이전트',
-    color: h.els.agentColor.value,
-    stage: h.els.agentStage.value || 'create',
-    system: h.els.agentSystem.value.trim(),
-    model: currentAgentModel(h.els),
+    id: els.agentModal.dataset.editing || '',
+    emoji: els.agentEmoji.value.trim() || '🤖',
+    name: els.agentName.value.trim().replace(/\s+/g, '_'),
+    role: role || 'Agent',
+    roleKo: role || '전문 에이전트',
+    color: safeColor(els.agentColor.value, '#6ee7f9'),
+    stage: els.agentStage.value || 'create',
+    system: els.agentSystem.value.trim(),
+    model: currentAgentModel(),
   };
 }
 
-export function openChannelModal() {
-  h.els.channelName.value = '';
-  h.els.channelEmoji.value = '💬';
-  h.els.channelMode.value = 'ops';
+/* ---------------- 채널 ---------------- */
+export function openChannelModal(ch = null) {
+  const edit = !!ch;
+  els.channelTitle.textContent = edit ? '채널 편집' : '새 채널';
+  els.saveChannelBtn.textContent = edit ? '저장' : '만들기';
+  els.channelModal.dataset.editing = ch?.id || '';
+  els.channelName.value = ch?.name || '';
+  els.channelEmoji.value = ch?.emoji || '💬';
+  const mode = ch?.mode || 'ops';
+  els.channelMode.innerHTML = Object.entries(MODE_INFO).map(([id, m]) => `
+    <button type="button" class="mode-opt" role="radio" data-mode="${id}" aria-checked="${id === mode}" tabindex="${id === mode ? 0 : -1}">
+      <span class="mo-ico" aria-hidden="true">${esc(m.icon)}</span><span><b>${esc(m.label)}</b><span>${esc(m.desc)}</span></span>
+    </button>`).join('');
   openModal('channelModal');
-  setTimeout(() => h.els.channelName.focus(), 60);
+  setTimeout(() => els.channelName.focus(), 40);
 }
 
 function readChannelForm() {
   return {
-    emoji: h.els.channelEmoji.value.trim() || '💬',
-    name: h.els.channelName.value.trim(),
-    mode: h.els.channelMode.value,
+    id: els.channelModal.dataset.editing || '',
+    emoji: els.channelEmoji.value.trim() || '💬',
+    name: els.channelName.value.trim(),
+    mode: els.channelMode.querySelector('[aria-checked="true"]')?.dataset.mode || 'ops',
   };
 }
 
-function paintTestResult(els, pid, text, ok) {
-  const node = els.testLabels?.[pid];
-  if (!node) return;
-  node.textContent = text;
-  node.className = `test-result ${ok === true ? 'ok' : ok === false ? 'err' : ''}`.trim();
+/* ================================================================== */
+/* PALETTE                                                             */
+/* ================================================================== */
+const palette = { items: [], filtered: [], index: 0 };
+
+function paletteItems() {
+  const items = [];
+  S.channels.forEach((c) => items.push({ group: '채널', label: `${c.name}`, hint: (MODE_INFO[c.mode] || MODE_INFO.ops).label, ico: esc(c.emoji || '💬'), run: () => H.onSelectChannel?.(c.id) }));
+  TABS.forEach((t) => items.push({ group: '보기', label: `${t.name} 보기`, hint: t.hint, ico: icon(t.icon), run: () => H.onTab?.(t.id) }));
+  PRESETS.forEach((p) => items.push({ group: '빠른 시작', label: p.title, hint: p.desc, ico: esc(p.emoji), run: () => H.onPreset?.(p) }));
+  S.agents.forEach((a) => items.push({ group: '지목', label: `@${a.name}`, hint: a.roleKo, ico: esc(a.emoji || '🤖'), run: () => { H.onTab?.('chat'); insertMention(a.name); } }));
+  items.push(
+    { group: '작업', label: '새 채널 만들기', ico: icon('plus'), run: () => openChannelModal() },
+    { group: '작업', label: '에이전트 추가', ico: icon('users'), run: () => H.onAddAgentClick?.() },
+    { group: '작업', label: '대화 내보내기 (.md)', ico: icon('download'), run: () => H.onExportChannel?.() },
+    { group: '작업', label: '실행 현황 패널 열기/닫기', ico: icon('panel'), run: () => toggleInspector() },
+    { group: '설정', label: 'API 연결 설정', ico: icon('key'), run: () => H.onOpenSettings?.('conn') },
+    { group: '설정', label: '팀 구성 편집', ico: icon('users'), run: () => H.onOpenSettings?.('team') },
+    { group: '설정', label: '라이트/다크 테마 전환', ico: icon('sun'), run: () => H.onThemeToggle?.() },
+  );
+  return items;
 }
 
-/** 특정 프로바이더의 연결 테스트 결과 표시 */
-export function setProviderResult(pid, text, ok) { paintTestResult(h.els, pid, text, ok); }
-
-export function confirmDelete(name) {
-  return window.confirm(`'${name}' 에이전트를 삭제할까요?\n대화 기록은 그대로 남습니다.`);
+export function openPalette() {
+  palette.items = paletteItems();
+  palette.index = 0;
+  els.paletteInput.value = '';
+  paintPalette();
+  openModal('paletteModal');
+  setTimeout(() => els.paletteInput.focus(), 20);
 }
 
-/* ---------------- 토스트 ---------------- */
-let toastTimer = null;
-export function toast(text) {
-  const t = h.els.toast;
-  t.hidden = false;
-  t.textContent = text;
-  requestAnimationFrame(() => t.classList.add('show'));
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(() => { t.hidden = true; }, 240); }, 1700);
+function paintPalette() {
+  const q = els.paletteInput.value.trim().toLowerCase();
+  palette.filtered = palette.items.filter((it) => !q || `${it.label} ${it.hint || ''} ${it.group}`.toLowerCase().includes(q));
+  if (!palette.filtered.length) { els.paletteList.innerHTML = '<div class="palette-empty">일치하는 명령이 없습니다.</div>'; return; }
+  let group = '';
+  els.paletteList.innerHTML = palette.filtered.map((it, i) => {
+    const head = it.group !== group ? `<div class="pg">${esc(it.group)}</div>` : '';
+    group = it.group;
+    return `${head}<button type="button" class="pc${i === palette.index ? ' on' : ''}" role="option" data-pi="${i}"><span class="pc-ico">${it.ico}</span><span>${esc(it.label)}</span>${it.hint ? `<span class="pc-hint">${esc(it.hint)}</span>` : ''}</button>`;
+  }).join('');
+}
+
+function markPalette() {
+  els.paletteList.querySelectorAll('[data-pi]').forEach((b) => b.classList.toggle('on', Number(b.dataset.pi) === palette.index));
+  els.paletteList.querySelector('.pc.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+function onPaletteKey(e) {
+  const n = palette.filtered.length;
+  if (e.key === 'ArrowDown') { e.preventDefault(); if (n) { palette.index = (palette.index + 1) % n; markPalette(); } }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); if (n) { palette.index = (palette.index - 1 + n) % n; markPalette(); } }
+  else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runPalette(palette.index); }
+}
+
+function runPalette(i) {
+  const it = palette.filtered[i];
+  if (!it) return;
+  closeModal('paletteModal');
+  setTimeout(() => it.run(), 10);
+}
+
+/* ================================================================== */
+/* THEME / TOAST                                                       */
+/* ================================================================== */
+export function setTheme(theme) {
+  const t = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t === 'light' ? '#f6f6f8' : '#09090b');
+}
+
+export function toast(text, kind = 'ok') {
+  const t = document.createElement('div');
+  t.className = `toast ${kind}`;
+  t.setAttribute('role', 'status');
+  t.innerHTML = `${icon(kind === 'err' ? 'warn' : kind === 'info' ? 'info' : 'check')}<span>${esc(text)}</span>`;
+  els.toasts.appendChild(t);
+  while (els.toasts.children.length > 3) els.toasts.firstElementChild.remove();
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 220); }, kind === 'err' ? 3600 : 2200);
 }

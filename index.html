@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Agent War Room — 멀티에이전트 메신저</title>
-<meta name="description" content="AI 에이전트 8명(클로드·챗지피티·제미나이·베프·루나·뮤즈·키링·부이)을 한 방에 불러모아 대장이 지휘하고 서로 협력해 결과물을 만드는 멀티에이전트 메신저. OpenAI·Claude·Gemini를 에이전트별로 섞어 쓰고 모델을 직접 바꿀 수 있습니다." />
-<meta name="theme-color" content="#08080b" />
+<title>Agent War Room</title>
+<meta name="description" content="AI 에이전트 팀을 한 방에 모아 대장이 일을 쪼개 배분하고, 팀원이 서로의 결과를 이어받아 최종 결과물까지 만드는 멀티에이전트 작업실. OpenAI·Claude·Gemini를 에이전트별로 섞어 씁니다." />
+<meta name="theme-color" content="#09090b" />
+<meta name="referrer" content="no-referrer" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -13,348 +15,414 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="icon.svg" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link rel="stylesheet" href="styles.css" />
+<script src="js/boot.js"></script>
 </head>
 <body>
+
+<!-- ============ ICON SPRITE ============ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M12 2.8l2.5 5.4 5.9 1.3-4.3 4.3.9 6-5-2.8-5 2.8.9-6-4.3-4.3 5.9-1.3L12 2.8z" fill="currentColor"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4.5 6.8A2.8 2.8 0 017.3 4h9.4a2.8 2.8 0 012.8 2.8v7.4a2.8 2.8 0 01-2.8 2.8H11l-4.2 3.3V17h.5a2.8 2.8 0 01-2.8-2.8V6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.5l8.5 4.3L12 12 3.5 7.8 12 3.5z"/><path d="M3.5 12.2L12 16.5l8.5-4.3"/><path d="M3.5 16.4L12 20.7l8.5-4.3"/></g></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5.5 19.5v-6M12 19.5V5M18.5 19.5v-9.5M3.5 19.5h17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M7 3.5h7l4.5 4.5v11.3a1.2 1.2 0 01-1.2 1.2H7a1.5 1.5 0 01-1.5-1.5V5A1.5 1.5 0 017 3.5z"/><path d="M14 3.5V8h4.5M9 12.5h6M9 16h4"/></g></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.3"/><path d="M20 20l-4.3-4.3"/></g></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.9 7.9 0 000-3l1.7-1.3-1.7-3-2 .9a7.7 7.7 0 00-2.6-1.5L14.5 3h-5l-.3 2.6a7.7 7.7 0 00-2.6 1.5l-2-.9-1.7 3 1.7 1.3a7.9 7.9 0 000 3l-1.7 1.3 1.7 3 2-.9a7.7 7.7 0 002.6 1.5l.3 2.6h5l.3-2.6a7.7 7.7 0 002.6-1.5l2 .9 1.7-3-1.7-1.3z"/></g></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10l1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6"/><path d="M14.5 4.5v15"/></g></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></g></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 18.5v-13M6.5 11L12 5.5 17.5 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-at" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M15.4 12v1.4a2.5 2.5 0 005 0V12a8.4 8.4 0 10-3.3 6.7"/></g></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0012.5 3H6a2.5 2.5 0 00-2.5 2.5V12A2.5 2.5 0 006 14.5h.5"/></g></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 19.5v-11m0 0l-4 4m4-4l4 4M5 4.5h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 11-2.2-5.3M19.5 4.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6.5 13.5L12 19l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></g></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5a1 1 0 001 .9h7a1 1 0 001-.9l1-12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="15.5" r="4"/><path d="M10.9 12.6L19.5 4M15.5 8l2.5 2.5M13.5 10l2 2"/></g></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.8 20a6.2 6.2 0 0112.4 0"/><path d="M15.5 5.2a3.4 3.4 0 010 6.6M17.8 14.6a6.2 6.2 0 013.4 5.4"/></g></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.2 2.8L5.5 13.4h5.8l-.9 7.8 7.8-10.7h-5.9l.9-7.7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g></symbol>
+    <symbol id="i-coins" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="6.5" rx="7" ry="2.8"/><path d="M5 6.5v5.2c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6.5M5 11.7v5.2c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-5.2"/></g></symbol>
+    <symbol id="i-seq" viewBox="0 0 24 24"><path d="M4 12h13M12.5 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-par" viewBox="0 0 24 24"><path d="M4 7h13M4 12h13M4 17h13M15 5l2.5 2-2.5 2M15 10l2.5 2-2.5 2M15 15l2.5 2-2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 8.5v5m0 3h.01M10.3 3.9L2.7 17a2 2 0 001.7 3h15.2a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2M12 7.8h.01"/></g></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.5 4.2 2.8 6.5 7 7-4.2.5-6.5 2.8-7 7-.5-4.2-2.8-6.5-7-7 4.2-.5 6.5-2.8 7-7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+ <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5l-7.8 7.8a5 5 0 01-7.1-7.1l8.1-8.1a3.3 3.3 0 014.7 4.7l-8 8.1a1.7 1.7 0 01-2.4-2.4l7.4-7.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9.5 7L4.5 12l5 5M5 12h9.5a5 5 0 015 5v1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-brain" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a3 3 0 00-3 3v.3A3 3 0 004 10.5a3 3 0 001.2 2.4A3 3 0 006 18a3 3 0 003 1.5h.5V4.5H9z"/><path d="M15 4.5a3 3 0 013 3v.3a3 3 0 012 2.7 3 3 0 01-1.2 2.4A3 3 0 0118 18a3 3 0 01-3 1.5h-.5V4.5h.5z"/></g></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.6v5.6c0 4.4-3 7.7-7 8.8-4-1.1-7-4.4-7-8.8V6.1l7-2.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9.5 4L8 20M16 4l-1.5 16M4.5 9h16M3.5 15h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#promptInput">메시지 입력으로 건너뛰기</a>
+<div class="sr-only" id="srLive" aria-live="polite" aria-atomic="true"></div>
 
 <div class="app" id="app">
 
   <!-- ============ SIDEBAR ============ -->
-  <aside class="sidebar" id="sidebar" aria-label="에이전트와 빠른 시작">
-    <div class="side-head">
+  <aside class="sidebar" id="sidebar" aria-label="채널과 팀">
+    <div class="sb-head">
       <div class="brand">
-        <span class="brand-mark">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l2.4 5.2L20 9.6l-4 4.2.9 5.7L12 16.9 7.1 19.5 8 13.8 4 9.6l5.6-1.4L12 3z" fill="currentColor"/></svg>
-        </span>
-        <span class="brand-txt"><b>Agent War Room</b><small>multi-agent messenger</small></span>
+        <span class="brand-mark"><svg><use href="#i-logo"/></svg></span>
+        <span class="brand-txt"><b>Agent War Room</b><small id="brandSub">멀티에이전트 작업실</small></span>
       </div>
-      <button class="icon-btn side-close" id="drawerClose" aria-label="사이드바 닫기">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </button>
+      <button class="icon-btn sb-close" id="drawerClose" aria-label="사이드바 닫기"><svg><use href="#i-close"/></svg></button>
     </div>
 
-    <div class="side-scroll">
-      <section class="side-section">
-        <div class="side-label">
-          <span>참여 에이전트</span>
-          <button class="btn-ghost xs" id="addAgentBtn">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>추가
-          </button>
+    <button class="sb-search" id="paletteBtn" type="button">
+      <svg><use href="#i-search"/></svg><span>검색 · 명령</span><kbd id="paletteKbd">Ctrl K</kbd>
+    </button>
+
+    <div class="sb-scroll">
+      <section class="sb-sec" aria-labelledby="chLabel">
+        <div class="sb-label"><span id="chLabel">채널</span>
+          <button class="sb-add" id="addChannelBtn" type="button" aria-label="새 채널 만들기" title="새 채널"><svg><use href="#i-plus"/></svg></button>
         </div>
-        <div class="agent-list" id="agentList"></div>
+        <nav class="ch-list" id="channelList" aria-label="채널 목록"></nav>
       </section>
 
-      <section class="side-section">
-        <div class="side-label"><span>빠른 시작</span></div>
-        <div class="preset-list" id="presetList"></div>
+      <section class="sb-sec" aria-labelledby="teamLabel">
+        <div class="sb-label"><span id="teamLabel">팀 <em id="teamCount"></em></span>
+          <button class="sb-add" id="addAgentBtn" type="button" aria-label="에이전트 추가" title="에이전트 추가"><svg><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="team-list" id="agentList"></div>
       </section>
     </div>
 
-    <div class="side-foot">
-      <button class="side-foot-btn" id="settingsBtn2">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z" stroke="currentColor" stroke-width="1.6"/><path d="M19.4 13.5a7.9 7.9 0 000-3l1.7-1.3-1.7-3-2 .9a7.7 7.7 0 00-2.6-1.5L14.5 3h-5l-.3 2.6a7.7 7.7 0 00-2.6 1.5l-2-.9-1.7 3 1.7 1.3a7.9 7.9 0 000 3l-1.7 1.3 1.7 3 2-.9a7.7 7.7 0 002.6 1.5l.3 2.6h5l.3-2.6a7.7 7.7 0 002.6-1.5l2 .9 1.7-3-1.7-1.3z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-        <span>설정 · API 연결</span>
+    <div class="sb-foot">
+      <button class="conn" id="connCard" type="button">
+        <span class="conn-dot" id="connDot"></span>
+        <span class="conn-txt"><b id="connTitle">데모 모드</b><small id="connSub">API 키 없이 체험 중</small></span>
+        <svg class="conn-chev"><use href="#i-chev"/></svg>
       </button>
-      <div class="side-foot-note" id="sideFootNote">데모 모드 · API 키 없이 체험 중</div>
+      <button class="icon-btn" id="settingsBtn" type="button" aria-label="설정" title="설정"><svg><use href="#i-settings"/></svg></button>
     </div>
   </aside>
 
   <div class="backdrop" id="backdrop" hidden></div>
 
   <!-- ============ MAIN ============ -->
-  <main class="main">
+  <main class="main" id="main">
     <header class="topbar">
-      <button class="icon-btn only-mobile" id="menuBtn" aria-label="메뉴 열기">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </button>
+      <button class="icon-btn only-mobile" id="menuBtn" type="button" aria-label="메뉴 열기"><svg><use href="#i-menu"/></svg></button>
 
-      <div class="room-head">
-        <h1 id="roomTitle">🎯 지휘실</h1>
-        <div class="room-sub">
-          <span class="live-dot" id="liveDot"></span>
-          <span id="roomSub">8명 참여 · 대기 중</span>
+      <div class="room">
+        <div class="room-title">
+          <span class="room-emoji" id="roomEmoji" aria-hidden="true"></span>
+          <h1 id="roomTitle">지휘실</h1>
+          <span class="mode-badge" id="modeBadge"></span>
         </div>
+        <div class="room-sub"><span class="live-dot" id="liveDot"></span><span id="roomSub">대기 중</span></div>
       </div>
 
-      <div class="topbar-right">
-        <button class="pill" id="modePill" title="설정에서 API 키를 연결하거나 데모 모드를 전환합니다">
-          <span class="pill-dot"></span><span id="modeLabel">데모 모드</span>
+      <nav class="views" id="tabs" role="tablist" aria-label="보기 전환"></nav>
+
+      <div class="top-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="라이트/다크 전환" title="테마 전환">
+          <svg class="ico-moon"><use href="#i-moon"/></svg><svg class="ico-sun"><use href="#i-sun"/></svg>
         </button>
-        <div class="stack" id="avatarStack" title="참여 에이전트"></div>
-        <button class="icon-btn" id="themeBtn" aria-label="테마 전환" title="라이트/다크 전환">
-          <svg class="ico-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"/></svg>
-          <svg class="ico-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10l1.4 1.4m0-12.8l-1.4 1.4m-10 10L5.6 18.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        </button>
-        <button class="icon-btn" id="stageToggle" aria-label="워크플로우 보기" title="워크플로우">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-        <button class="icon-btn" id="settingsBtn" aria-label="설정" title="설정">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z" stroke="currentColor" stroke-width="1.6"/><path d="M19.4 13.5a7.9 7.9 0 000-3l1.7-1.3-1.7-3-2 .9a7.7 7.7 0 00-2.6-1.5L14.5 3h-5l-.3 2.6a7.7 7.7 0 00-2.6 1.5l-2-.9-1.7 3 1.7 1.3a7.9 7.9 0 000 3l-1.7 1.3 1.7 3 2-.9a7.7 7.7 0 002.6 1.5l.3 2.6h5l.3-2.6a7.7 7.7 0 002.6-1.5l2 .9 1.7-3-1.7-1.3z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-        </button>
+        <button class="icon-btn" id="moreBtn" type="button" aria-label="채널 메뉴" title="채널 메뉴" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button>
+        <button class="icon-btn" id="inspectorBtn" type="button" aria-label="실행 현황 패널" title="실행 현황 패널"><svg><use href="#i-panel"/></svg></button>
       </div>
     </header>
 
-    <!-- 탭 -->
-    <nav class="tabs" id="tabs" role="tablist" aria-label="보기 전환"></nav>
+    <!-- 태블릿·모바일: 얇은 실행 진행 바 (탭하면 실행 현황 패널) -->
+    <button class="runbar" id="runbar" type="button" aria-label="실행 현황 열기">
+      <span class="runbar-state" id="runbarState">대기 중</span>
+      <span class="runbar-track"><i id="runbarFill"></i></span>
+      <span class="runbar-pct" id="runbarPct">0%</span>
+    </button>
 
-    <!-- 채널 칩 -->
-    <div class="channels" id="channelRow"></div>
-
-    <!-- ============ 뷰: 회의실 ============ -->
-    <section class="view view-chat" id="viewChat" data-view="chat">
-      <div class="mobile-stage" id="mobileStage">
-        <button class="msum" id="msumBtn">
-          <span class="msum-left"><span class="msum-k">워크플로우</span><span class="msum-v" id="msumValue">대기 중</span></span>
-          <span class="msum-right"><span class="msum-bar"><i id="msumBar"></i></span>
-            <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
-          </span>
-        </button>
-        <div class="msum-body" id="mobileStageBody"><div class="stage-list" id="stageListMobile"></div></div>
-      </div>
-
-      <div class="messages" id="messages" aria-live="polite"></div>
+    <!-- ============ 뷰: 대화 ============ -->
+    <section class="view view-chat" id="viewChat" data-view="chat" role="tabpanel" aria-label="대화">
+      <div class="messages" id="messages" role="log" aria-label="팀 대화" tabindex="0"></div>
+      <button class="jump" id="jumpBtn" type="button" hidden><svg><use href="#i-arrow-down"/></svg>최신 메시지</button>
 
       <div class="composer" id="composer">
-        <div class="suggest" id="suggestRow"></div>
-        <div class="mention-bar" id="mentionBar"></div>
-        <div class="input-shell" id="inputShell">
-          <textarea id="promptInput" rows="1" placeholder="무엇을 함께 만들까요?" aria-label="메시지 입력"></textarea>
-          <div class="input-actions">
-            <button class="icon-btn send" id="sendBtn" aria-label="보내기" title="보내기 (Enter)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l14-7-5.2 14-2.3-5.4L5 12z" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"/></svg>
+        <div class="input-card" id="inputShell">
+          <div class="drop-hint" id="dropHint" hidden><svg><use href="#i-clip"/></svg>여기에 놓으면 첨부됩니다 · 텍스트 파일(.txt .md .csv .json …)</div>
+          <div class="attach-row" id="attachRow" hidden></div>
+          <textarea id="promptInput" rows="1" placeholder="무엇을 함께 만들까요?" aria-label="메시지 입력" aria-autocomplete="list" aria-controls="mentionMenu" aria-describedby="composerFoot"></textarea>
+          <div class="input-bar">
+            <button class="tool-btn" id="mentionBtn" type="button" aria-haspopup="listbox" aria-expanded="false" title="에이전트 지목 (@)">
+              <svg><use href="#i-at"/></svg><span>지목</span>
             </button>
-            <button class="icon-btn stop" id="stopBtn" aria-label="중지" title="중지" hidden>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
+            <button class="tool-btn icon-only" id="attachBtn" type="button" title="텍스트 파일 첨부 (끌어다 놓기도 됩니다)" aria-label="파일 첨부">
+              <svg><use href="#i-clip"/></svg>
             </button>
+            <input type="file" id="attachFile" multiple hidden accept=".txt,.md,.markdown,.csv,.tsv,.json,.html,.xml,.yaml,.yml,.log,text/*,application/json" />
+            <span class="mode-hint" id="modeHint"></span>
+            <span class="grow"></span>
+            <span class="engine-hint" id="hintRight"></span>
+            <button class="send-btn" id="sendBtn" type="button" aria-label="보내기" title="보내기 (Enter)"><svg><use href="#i-send"/></svg></button>
+            <button class="stop-btn" id="stopBtn" type="button" aria-label="중지" title="중지 (Esc)" hidden><svg><use href="#i-stop"/></svg></button>
           </div>
         </div>
-        <div class="composer-hint">
-          <span><b>@</b> 로 지목 · <b>Enter</b> 전송 · <b>Shift+Enter</b> 줄바꿈</span>
-          <span class="hint-right" id="hintRight"></span>
-        </div>
+        <div class="mention-menu" id="mentionMenu" role="listbox" aria-label="에이전트 지목" hidden></div>
+        <div class="composer-foot" id="composerFoot"><span><kbd>Enter</kbd> 전송</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈</span><span><kbd>@</kbd> 지목</span><span><kbd id="kbdMod">Ctrl</kbd>+<kbd>K</kbd> 명령</span></div>
       </div>
     </section>
 
-    <!-- ============ 뷰: 작업실 ============ -->
-    <section class="view view-pane" id="viewWorkroom" data-view="workroom" hidden>
-      <div class="pane-head">
-        <div>
-          <h2>작업실</h2>
-          <p>완성된 산출물이 자동으로 쌓입니다. 복사해서 바로 쓰세요.</p>
+    <!-- ============ 뷰: 산출물 ============ -->
+    <section class="view view-pane" id="viewWorkroom" data-view="workroom" role="tabpanel" aria-label="산출물" hidden>
+      <div class="pane">
+        <div class="pane-head">
+          <div>
+            <h2>산출물</h2>
+            <p id="workroomSub">대장이 최종 결과물을 내면 자동으로 쌓입니다.</p>
+          </div>
+          <div class="pane-tools">
+            <label class="search-field"><svg><use href="#i-search"/></svg><input id="artifactSearch" type="search" placeholder="제목·내용 검색" aria-label="산출물 검색" /></label>
+            <div class="seg" id="scopeSeg" role="group" aria-label="범위">
+              <button type="button" data-scope="this" class="on">이 채널</button>
+              <button type="button" data-scope="all">전체</button>
+            </div>
+          </div>
         </div>
-        <div class="pane-actions">
-          <button class="chip-toggle on" id="scopeThis" data-scope="this">이 채널</button>
-          <button class="chip-toggle" id="scopeAll" data-scope="all">전체 채널</button>
-        </div>
+        <div class="artifacts" id="artifactGrid"></div>
       </div>
-      <div class="artifacts" id="artifactGrid"></div>
     </section>
 
-    <!-- ============ 뷰: 에이전트 현황 ============ -->
-    <section class="view view-pane" id="viewAgents" data-view="agents" hidden>
-      <div class="pane-head">
-        <div>
-          <h2>에이전트 현황</h2>
-          <p id="usageSub">이 채널의 모델·호출·토큰·추정 비용입니다.</p>
+    <!-- ============ 뷰: 팀 현황 ============ -->
+    <section class="view view-pane" id="viewAgents" data-view="agents" role="tabpanel" aria-label="팀 현황" hidden>
+      <div class="pane">
+        <div class="pane-head">
+          <div>
+            <h2>팀 현황</h2>
+            <p id="usageSub">이 채널의 모델·호출·토큰·추정 비용입니다.</p>
+          </div>
+          <div class="pane-tools">
+            <button class="btn ghost sm" id="resetUsageBtn" type="button"><svg><use href="#i-refresh"/></svg>사용량 초기화</button>
+            <button class="btn sm" id="addAgentBtn2" type="button"><svg><use href="#i-plus"/></svg>에이전트 추가</button>
+          </div>
         </div>
-        <div class="pane-actions">
-          <button class="btn-ghost sm" id="resetUsageBtn">사용량 초기화</button>
-        </div>
+        <div class="kpis" id="usageStrip"></div>
+        <div class="agent-cards" id="agentCards"></div>
+        <p class="pane-note">비용은 각사 공개 가격표 기준 <b>추정치</b>입니다(모델별 단가 적용, 캐시·배치 할인 미반영). 실제 청구는 각 콘솔에서 확인하세요.</p>
       </div>
-      <div class="usage-strip" id="usageStrip"></div>
-      <div class="agent-cards" id="agentCards"></div>
-      <p class="pane-note">비용은 각사 공개 가격표 기준 <b>추정치</b>입니다(모델별 단가 적용). 실제 청구는 OpenAI · Anthropic · Google 콘솔에서 확인하세요.</p>
     </section>
 
-    <!-- ============ 뷰: 공유 메모 ============ -->
-    <section class="view view-pane" id="viewMemo" data-view="memo" hidden>
-      <div class="pane-head">
-        <div>
-          <h2>공유 메모</h2>
-          <p id="memoSub">이 채널의 모든 에이전트가 답변 전에 참고합니다.</p>
+    <!-- ============ 뷰: 브리프 ============ -->
+    <section class="view view-pane" id="viewMemo" data-view="memo" role="tabpanel" aria-label="브리프" hidden>
+      <div class="pane">
+        <div class="pane-head">
+          <div>
+            <h2>브리프</h2>
+            <p id="memoSub">이 채널의 모든 에이전트가 답변 전에 참고합니다.</p>
+          </div>
+          <div class="pane-tools">
+            <span class="save-state" id="memoState"></span>
+            <button class="btn primary sm" id="saveMemoBtn" type="button"><svg><use href="#i-check"/></svg>저장</button>
+          </div>
         </div>
-        <div class="pane-actions"><button class="btn primary sm" id="saveMemoBtn">저장</button></div>
-      </div>
 
-      <div class="memo-grid">
-        <label class="memo-card">
-          <span class="memo-label">프로젝트 브리프 <em>항상 전제로 삼습니다</em></span>
-          <textarea id="memoBrief" rows="7" placeholder="예)&#10;- 사업: SUNBURST VISUAL (AI 콘셉트 이미지 스튜디오)&#10;- 타깃: 국내 중소 브랜드 마케터&#10;- 예산: 월 300만원&#10;- 이번 목표: 12월 신규 구독 20건"></textarea>
-        </label>
-        <label class="memo-card">
-          <span class="memo-label">팀 규칙 <em>반드시 지킵니다</em></span>
-          <textarea id="memoRules" rows="7" placeholder="예)&#10;- 근거 없는 최상급 표현 금지&#10;- 일정은 영업일 기준&#10;- 모든 카피는 존댓말, 15자 이내 헤드라인"></textarea>
-        </label>
-      </div>
+        <div class="memo-grid">
+          <label class="memo-card">
+            <span class="memo-label"><b>프로젝트 브리프</b><em>항상 전제로 삼습니다</em><span class="count" id="briefCount">0자</span></span>
+            <textarea id="memoBrief" rows="9" placeholder="예)&#10;- 사업: SUNBURST VISUAL (AI 콘셉트 이미지 스튜디오)&#10;- 타깃: 국내 중소 브랜드 마케터&#10;- 예산: 월 300만원&#10;- 이번 목표: 12월 신규 구독 20건"></textarea>
+          </label>
+          <label class="memo-card">
+            <span class="memo-label"><b>팀 규칙</b><em>반드시 지킵니다</em><span class="count" id="rulesCount">0자</span></span>
+            <textarea id="memoRules" rows="9" placeholder="예)&#10;- 근거 없는 최상급 표현 금지&#10;- 일정은 영업일 기준&#10;- 모든 카피는 존댓말, 15자 이내 헤드라인"></textarea>
+          </label>
+        </div>
 
-      <div class="memo-tips">
-        <div class="tip"><b>이렇게 들어갑니다</b><span>모든 에이전트의 시스템 프롬프트 뒤에 붙어, 매 답변의 전제가 됩니다.</span></div>
-        <div class="tip"><b>채널별로 다릅니다</b><span>대회의실·지휘실·라운지의 메모는 서로 분리되어 있습니다.</span></div>
-        <div class="tip"><b>비우면 무시됩니다</b><span>빈 칸은 프롬프트에 포함되지 않아 토큰을 낭비하지 않습니다.</span></div>
+        <div class="memory-card" id="memoryCard">
+          <div class="memory-head">
+            <span class="memory-ico"><svg><use href="#i-brain"/></svg></span>
+            <div><b>팀 기억 <em>자동 요약</em></b><span class="help" id="memoryMeta">대화가 길어지면 대장이 오래된 대화를 요약해 여기에 보관하고, 이후 모든 답변의 맥락으로 씁니다.</span></div>
+            <button class="btn ghost sm" id="memoryClear" type="button" hidden><svg><use href="#i-trash"/></svg>기억 지우기</button>
+          </div>
+          <div class="memory-body md" id="memoryBody"></div>
+        </div>
+
+        <div class="tips">
+          <div class="tip"><svg><use href="#i-sparkle"/></svg><div><b>이렇게 들어갑니다</b><span>모든 에이전트의 시스템 프롬프트 뒤에 붙어 매 답변의 전제가 됩니다.</span></div></div>
+          <div class="tip"><svg><use href="#i-hash"/></svg><div><b>채널별로 다릅니다</b><span>대회의실·지휘실·라운지의 브리프는 서로 분리되어 있습니다.</span></div></div>
+          <div class="tip"><svg><use href="#i-coins"/></svg><div><b>비우면 무시됩니다</b><span>빈 칸은 프롬프트에 넣지 않아 토큰을 낭비하지 않습니다. <kbd>Ctrl</kbd>+<kbd>S</kbd> 로 저장.</span></div></div>
+        </div>
       </div>
     </section>
   </main>
 
-  <!-- ============ STAGE PANEL ============ -->
-  <aside class="stage-panel" id="stagePanel" aria-label="워크플로우 단계">
-    <div class="panel-head">
+  <!-- ============ INSPECTOR ============ -->
+  <aside class="inspector" id="inspector" aria-label="실행 현황">
+    <div class="insp-head">
       <div>
-        <div class="panel-label">워크플로우</div>
-        <div class="panel-value" id="stageHeadValue">대기 중</div>
+        <div class="insp-kicker">실행 현황</div>
+        <div class="insp-title"><span class="state-pill" id="runState">대기</span><span id="stageHeadValue">대기 중</span></div>
       </div>
-      <span class="panel-pct" id="stagePct">0%</span>
+      <button class="icon-btn insp-close" id="inspectorClose" type="button" aria-label="실행 현황 닫기"><svg><use href="#i-close"/></svg></button>
     </div>
-    <div class="progress"><i id="progressBar"></i></div>
-    <div class="stage-list" id="stageList"></div>
 
-    <div class="panel-sep"></div>
-    <div class="panel-label small">지시 내역</div>
-    <div class="plan-steps" id="planSteps"><div class="plan-empty">아직 지시가 없습니다.<br />메시지를 보내면 대장이 계획을 세웁니다.</div></div>
+    <div class="insp-body" tabindex="0" aria-label="실행 현황 내용">
+      <div class="pipeline" id="stageList" aria-label="워크플로우 단계"></div>
+      <div class="progress" aria-hidden="true"><i id="progressBar"></i></div>
+      <div class="run-meta"><span id="runClock"><svg><use href="#i-clock"/></svg>0.0s</span><span id="stagePct">0%</span></div>
 
-    <div class="panel-sep"></div>
-    <div class="panel-label small">이 채널</div>
-    <div class="panel-meta" id="channelMeta"></div>
+      <div class="insp-sec">
+        <div class="insp-label"><span>담당 배분</span><span class="flow-tag" id="planFlow"></span></div>
+        <div class="plan-steps" id="planSteps"></div>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-label"><span>이번 실행</span></div>
+        <div class="run-stats" id="runStats"></div>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-label"><span>이 채널</span></div>
+        <div class="channel-meta" id="channelMeta"></div>
+      </div>
+    </div>
   </aside>
 </div>
 
+<!-- ============ POPOVERS ============ -->
+<div class="menu" id="moreMenu" role="menu" hidden>
+  <button role="menuitem" type="button" data-menu="export"><svg><use href="#i-download"/></svg>대화 내보내기 (.md)</button>
+  <button role="menuitem" type="button" data-menu="edit"><svg><use href="#i-edit"/></svg>채널 이름·모드 변경</button>
+  <button role="menuitem" type="button" data-menu="clear"><svg><use href="#i-refresh"/></svg>대화 비우기</button>
+  <div class="menu-sep"></div>
+  <button role="menuitem" type="button" data-menu="delete" class="danger"><svg><use href="#i-trash"/></svg>채널 삭제</button>
+</div>
+
+
 <!-- ============ SETTINGS MODAL ============ -->
 <div class="modal" id="settingsModal" hidden>
-  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-head">
-      <h2 id="settingsTitle">설정 · API 연결</h2>
-      <button class="icon-btn" data-close="settingsModal" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <div>
+        <h2 id="settingsTitle">설정</h2>
+        <p class="modal-sub">연결·팀 구성·일반 설정은 저장을 눌러야 적용됩니다.</p>
+      </div>
+      <button class="icon-btn" data-close="settingsModal" type="button" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
     </div>
+
+    <div class="modal-tabs" id="settingsTabs" role="tablist">
+      <button type="button" role="tab" id="stab-conn" aria-controls="spanel-conn" aria-selected="true" data-stab="conn" class="on"><svg><use href="#i-key"/></svg>연결</button>
+      <button type="button" role="tab" id="stab-team" aria-controls="spanel-team" aria-selected="false" data-stab="team"><svg><use href="#i-users"/></svg>팀 구성</button>
+      <button type="button" role="tab" id="stab-general" aria-controls="spanel-general" aria-selected="false" data-stab="general"><svg><use href="#i-settings"/></svg>일반</button>
+    </div>
+
     <div class="modal-body">
-      <div class="field row">
-        <div>
-          <label>데모 모드</label>
-          <p class="help">API 키 없이도 멀티에이전트 협업 흐름을 그대로 체험합니다.</p>
+      <!-- 연결 -->
+      <div class="stab" id="spanel-conn" role="tabpanel" aria-labelledby="stab-conn" data-stab-panel="conn">
+        <div class="demo-card">
+          <div>
+            <b>데모 모드</b>
+            <p class="help">API 키 없이 멀티에이전트 협업 흐름을 그대로 체험합니다. 키를 저장하면 자동으로 꺼집니다.</p>
+          </div>
+          <label class="switch"><input type="checkbox" id="demoToggle" aria-label="데모 모드" /><span></span></label>
         </div>
-        <label class="switch"><input type="checkbox" id="demoToggle" /><span></span></label>
+
+        <div class="prov-list" id="providerList"></div>
+
+        <div class="sec-card">
+          <div class="sec-head"><svg><use href="#i-shield"/></svg><b>키 보관 방식</b></div>
+          <div class="seg wide" id="keyStorageSeg" role="radiogroup" aria-label="키 보관 방식">
+            <button type="button" role="radio" data-keystore="local" aria-checked="true">이 브라우저에 저장</button>
+            <button type="button" role="radio" data-keystore="session" aria-checked="false">이 탭에서만 (닫으면 삭제)</button>
+          </div>
+          <p class="help">공용 PC라면 <b>이 탭에서만</b>을 고르세요. 키가 localStorage 에 남지 않고 탭을 닫으면 사라집니다.</p>
+        </div>
+
+        <details class="sec-card proxy-card">
+          <summary><svg><use href="#i-shield"/></svg><b>보안 프록시로 한 번에 설정</b><span class="help">실제 키를 브라우저에 두지 않기</span></summary>
+          <p class="help">동봉된 <code>proxy/worker.js</code>(Cloudflare Worker)를 배포한 뒤 주소와 접근 토큰을 넣으세요. 세 프로바이더의 Base URL 과 키 칸이 채워집니다.</p>
+          <div class="prov-row">
+            <input id="proxyUrl" type="text" placeholder="https://agent-war-room-proxy.계정.workers.dev" spellcheck="false" aria-label="프록시 주소" />
+          </div>
+          <div class="prov-row">
+            <input id="proxyToken" type="password" placeholder="접근 토큰 (ACCESS_TOKEN)" autocomplete="off" spellcheck="false" aria-label="프록시 접근 토큰" />
+            <button class="btn sm" id="proxyApply" type="button">적용</button>
+          </div>
+        </details>
+
+        <p class="help keys-note"><svg><use href="#i-info"/></svg><span>키는 이 브라우저에만 저장되고(보관 방식은 위에서 선택), 요청은 브라우저에서 각사 API 로 바로 나갑니다. 공개 배포에서는 보안 프록시를 쓰세요.</span></p>
       </div>
 
-      <div class="prov-list" id="providerList">
-        <!-- OpenAI -->
-        <section class="prov" data-provider="openai">
-          <div class="prov-head">
-            <span class="prov-dot" style="background:#10a37f"></span>
-            <b>OpenAI</b>
-            <span class="prov-state" id="state_openai">키 없음</span>
-            <a class="prov-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer noopener">키 발급 ↗</a>
-          </div>
-          <div class="field">
-            <label for="key_openai">OpenAI API Key</label>
-            <div class="input-inline">
-              <input id="key_openai" data-key="openai" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-              <button class="btn-ghost" data-reveal="openai" type="button">보기</button>
-            </div>
-          </div>
-          <div class="prov-actions">
-            <button class="btn-ghost sm" data-test="openai" type="button">연결 테스트</button>
-            <span class="test-result" id="test_openai"></span>
-          </div>
-          <details class="prov-adv">
-            <summary>고급 · Base URL</summary>
-            <div class="field">
-              <label for="base_openai">Base URL</label>
-              <input id="base_openai" data-base="openai" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
-            </div>
-          </details>
-        </section>
-
-        <!-- Anthropic -->
-        <section class="prov" data-provider="anthropic">
-          <div class="prov-head">
-            <span class="prov-dot" style="background:#d97757"></span>
-            <b>Anthropic (Claude)</b>
-            <span class="prov-state" id="state_anthropic">키 없음</span>
-            <a class="prov-link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer noopener">키 발급 ↗</a>
-          </div>
-          <div class="field">
-            <label for="key_anthropic">Anthropic API Key</label>
-            <div class="input-inline">
-              <input id="key_anthropic" data-key="anthropic" type="password" placeholder="sk-ant-..." autocomplete="off" spellcheck="false" />
-              <button class="btn-ghost" data-reveal="anthropic" type="button">보기</button>
-            </div>
-            <p class="help">브라우저 직접 호출용 헤더(<code>anthropic-dangerous-direct-browser-access</code>)를 함께 보냅니다.</p>
-          </div>
-          <div class="prov-actions">
-            <button class="btn-ghost sm" data-test="anthropic" type="button">연결 테스트</button>
-            <span class="test-result" id="test_anthropic"></span>
-          </div>
-          <details class="prov-adv">
-            <summary>고급 · Base URL</summary>
-            <div class="field">
-              <label for="base_anthropic">Base URL</label>
-              <input id="base_anthropic" data-base="anthropic" type="text" placeholder="https://api.anthropic.com/v1" spellcheck="false" />
-            </div>
-          </details>
-        </section>
-
-        <!-- Google -->
-        <section class="prov" data-provider="google">
-          <div class="prov-head">
-            <span class="prov-dot" style="background:#4285f4"></span>
-            <b>Google (Gemini)</b>
-            <span class="prov-state" id="state_google">키 없음</span>
-            <a class="prov-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer noopener">키 발급 ↗</a>
-          </div>
-          <div class="field">
-            <label for="key_google">Google AI Studio API Key</label>
-            <div class="input-inline">
-              <input id="key_google" data-key="google" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false" />
-              <button class="btn-ghost" data-reveal="google" type="button">보기</button>
-            </div>
-          </div>
-          <div class="prov-actions">
-            <button class="btn-ghost sm" data-test="google" type="button">연결 테스트</button>
-            <span class="test-result" id="test_google"></span>
-          </div>
-          <details class="prov-adv">
-            <summary>고급 · Base URL</summary>
-            <div class="field">
-              <label for="base_google">Base URL</label>
-              <input id="base_google" data-base="google" type="text" placeholder="https://generativelanguage.googleapis.com/v1beta" spellcheck="false" />
-            </div>
-          </details>
-        </section>
-      </div>
-
-      <p class="help keys-note">키는 이 브라우저의 <code>localStorage</code>에만 저장되고 서버로 전송되지 않습니다. 에이전트마다 다른 프로바이더의 모델을 배정할 수 있습니다.</p>
-
-      <div class="field">
-        <label>에이전트별 이름·역할·모델·임무 <span class="opt">여기서 바로 바꾸고 저장</span></label>
+      <!-- 팀 -->
+      <div class="stab" id="spanel-team" role="tabpanel" aria-labelledby="stab-team" data-stab-panel="team" hidden>
+        <p class="help">이름·역할·담당 모델을 바로 고치고, <b>임무(시스템 프롬프트)</b>를 펼쳐 지시사항까지 바꿀 수 있습니다. 대화·산출물은 그대로 두고 다음 답변부터 적용됩니다.</p>
         <div class="set-agents" id="settingsAgentList"></div>
-        <p class="help">이름·역할(한 줄 소개)·담당 모델은 바로 고치고, <b>임무 · 시스템 프롬프트</b>를 열어 지시사항까지 언제든 바꿀 수 있습니다. 저장하면 대화·산출물은 그대로 두고 다음 답변부터 새 임무가 적용됩니다.</p>
       </div>
 
-      <div class="field">
-        <label for="modelInput">기본 모델 <span class="opt">모델을 지정하지 않은 에이전트가 사용</span></label>
-        <input id="modelInput" type="text" list="modelOptions" placeholder="gpt-6.2-sol" autocomplete="off" spellcheck="false" />
-        <p class="help">목록에서 고르거나 공식 모델 ID 를 직접 입력하세요. 예: <code>gpt-6.2-sol</code>, <code>claude-sonnet-5-5</code>, <code>gemini-4-hydrogen</code></p>
-      </div>
-
-      <div class="field">
-        <label for="tempInput">창의성 (temperature) <span class="opt" id="tempValue">0.8</span></label>
-        <input id="tempInput" type="range" min="0" max="1.3" step="0.1" value="0.8" />
-        <p class="help">temperature 를 지원하는 모델에만 적용됩니다. 추론형 모델은 자동으로 제외합니다.</p>
-      </div>
-
-      <div class="field row">
-        <div>
-          <label>테마</label>
-          <p class="help">라이트 / 다크를 전환합니다.</p>
+      <!-- 일반 -->
+      <div class="stab" id="spanel-general" role="tabpanel" aria-labelledby="stab-general" data-stab-panel="general" hidden>
+        <div class="field">
+          <label for="modelInput">기본 모델 <span class="opt">모델을 지정하지 않은 에이전트가 사용</span></label>
+          <input id="modelInput" type="text" list="modelOptions" placeholder="gpt-6.2-sol" autocomplete="off" spellcheck="false" />
+          <p class="help">목록에서 고르거나 공식 모델 ID 를 직접 입력하세요. 예: <code>gpt-6.2-sol</code>, <code>claude-sonnet-5-5</code>, <code>gemini-4-hydrogen</code></p>
         </div>
-        <div class="seg" id="themeSeg">
-          <button data-theme="dark" class="on">다크</button>
-          <button data-theme="light">라이트</button>
+
+        <div class="field-grid two">
+          <div class="field">
+            <label for="tempInput">창의성 (temperature) <span class="opt" id="tempValue">0.8</span></label>
+            <input id="tempInput" type="range" min="0" max="1.3" step="0.1" value="0.8" />
+            <p class="help">지원하는 모델에만 보냅니다. 최신 추론형 모델은 자동 제외.</p>
+          </div>
+          <div class="field">
+            <label for="speedInput">데모 재생 속도</label>
+            <select id="speedInput"></select>
+            <p class="help">데모 모드에서 타이핑 속도를 조절합니다.</p>
+          </div>
+        </div>
+
+        <div class="field row">
+          <div>
+            <label for="reviewToggle">검수 후 수정 라운드 <span class="opt">지휘실</span></label>
+            <p class="help">검수 담당이 수정을 요청하면 해당 팀원(최대 2명)이 수정본을 낸 뒤 대장이 종합합니다. 호출이 1~2회 늘어납니다.</p>
+          </div>
+          <label class="switch"><input type="checkbox" id="reviewToggle" /><span></span></label>
+        </div>
+
+        <div class="field row">
+          <div>
+            <label>테마</label>
+            <p class="help">라이트 / 다크를 전환합니다.</p>
+          </div>
+          <div class="seg" id="themeSeg">
+            <button type="button" data-theme-opt="dark" class="on">다크</button>
+            <button type="button" data-theme-opt="light">라이트</button>
+          </div>
+        </div>
+
+        <div class="data-card">
+          <div class="data-head"><b>데이터</b><span class="help">설정·팀·채널·산출물을 JSON 으로 백업하고 복원합니다.</span></div>
+          <div class="data-actions">
+            <label class="check"><input type="checkbox" id="backupKeys" /> API 키 포함</label>
+            <button class="btn sm" id="exportBtn" type="button"><svg><use href="#i-download"/></svg>백업 내보내기</button>
+            <button class="btn sm" id="importBtn" type="button"><svg><use href="#i-upload"/></svg>백업 가져오기</button>
+            <input type="file" id="importFile" accept="application/json,.json" hidden />
+          </div>
+          <div class="data-danger">
+            <span class="help">저장된 키·에이전트·채널·산출물을 모두 지웁니다.</span>
+            <button class="btn sm danger" id="resetAllBtn" type="button"><svg><use href="#i-trash"/></svg>모든 데이터 초기화</button>
+          </div>
         </div>
       </div>
     </div>
+
     <div class="modal-foot">
-      <button class="btn-ghost" id="resetAllBtn" type="button">모든 데이터 초기화</button>
+      <span class="foot-note" id="settingsVersion"></span>
       <div class="foot-right">
-        <button class="btn-ghost" data-close="settingsModal" type="button">취소</button>
+        <button class="btn ghost" data-close="settingsModal" type="button">취소</button>
         <button class="btn primary" id="saveSettingsBtn" type="button">저장</button>
       </div>
     </div>
@@ -365,36 +433,38 @@
 
 <!-- ============ AGENT MODAL ============ -->
 <div class="modal" id="agentModal" hidden>
-  <div class="modal-card narrow" role="dialog" aria-modal="true" aria-labelledby="agentModalTitle">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="agentModalTitle">
     <div class="modal-head">
-      <h2 id="agentModalTitle">새 에이전트</h2>
-      <button class="icon-btn" data-close="agentModal" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <div class="agent-preview">
+        <span class="avatar lg" id="agentPreview">🤖</span>
+        <div><h2 id="agentModalTitle">새 에이전트</h2><p class="modal-sub" id="agentModalSub">팀에 새 전문가를 들입니다.</p></div>
+      </div>
+      <button class="icon-btn" data-close="agentModal" type="button" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="modal-body">
-      <div class="field-grid">
-        <div class="field small">
+      <div class="field-grid icon">
+        <div class="field">
           <label for="agentEmoji">아이콘</label>
           <input id="agentEmoji" type="text" maxlength="4" value="🤖" />
         </div>
         <div class="field">
-          <label for="agentName">이름</label>
+          <label for="agentName">이름 <span class="opt">@멘션에 쓰입니다</span></label>
           <input id="agentName" type="text" placeholder="예: 데이터" maxlength="12" />
         </div>
-      </div>
-      <div class="field-grid">
         <div class="field">
-          <label for="agentRole">역할</label>
-          <input id="agentRole" type="text" placeholder="예: Data Analyst" maxlength="24" />
-        </div>
-        <div class="field small">
           <label for="agentColor">색상</label>
           <input id="agentColor" type="color" value="#6ee7f9" />
         </div>
       </div>
-      <div class="field">
-        <label for="agentStage">워크플로우 단계</label>
-        <select id="agentStage"></select>
-        <p class="help">이 에이전트가 일할 때 오른쪽 진행 단계에서 어느 칸이 켜질지 정합니다.</p>
+      <div class="field-grid two">
+        <div class="field">
+          <label for="agentRole">역할 (한 줄 소개)</label>
+          <input id="agentRole" type="text" placeholder="예: 데이터 분석 · 지표" maxlength="24" />
+        </div>
+        <div class="field">
+          <label for="agentStage">워크플로우 단계</label>
+          <select id="agentStage"></select>
+        </div>
       </div>
       <div class="field-grid two">
         <div class="field">
@@ -410,17 +480,16 @@
         <label for="agentModelInput">커스텀 모델 ID <span class="opt">목록에 없는 신규 모델</span></label>
         <input id="agentModelInput" type="text" list="modelOptions" placeholder="예: gpt-6.2-astra" autocomplete="off" spellcheck="false" />
       </div>
-      <p class="help" id="agentModelHelp">비우면 기본 모델을 사용합니다.</p>
+      <p class="help model-help" id="agentModelHelp">비우면 기본 모델을 사용합니다.</p>
       <div class="field">
-        <label for="agentSystem">시스템 프롬프트 <span class="opt">임무 · 역할 지시 · 언제든 수정</span></label>
-        <textarea id="agentSystem" rows="5" placeholder="이 에이전트가 어떤 관점으로 답할지 적어주세요. 비워두면 이름과 역할만으로 답합니다."></textarea>
-        <p class="help">여기 적은 임무가 매 답변의 시스템 프롬프트로 들어갑니다. 저장 후에도 설정 → 에이전트별 목록에서 언제든 다시 바꿀 수 있습니다.</p>
+        <label for="agentSystem">임무 · 시스템 프롬프트 <span class="opt">언제든 수정</span></label>
+        <textarea id="agentSystem" rows="7" placeholder="이 에이전트가 어떤 관점으로 답할지 적어주세요. 비워두면 이름과 역할만으로 답합니다."></textarea>
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn-ghost danger" id="deleteAgentBtn" type="button" hidden>삭제</button>
+      <button class="btn ghost danger" id="deleteAgentBtn" type="button" hidden><svg><use href="#i-trash"/></svg>삭제</button>
       <div class="foot-right">
-        <button class="btn-ghost" data-close="agentModal" type="button">취소</button>
+        <button class="btn ghost" data-close="agentModal" type="button">취소</button>
         <button class="btn primary" id="saveAgentBtn" type="button">저장</button>
       </div>
     </div>
@@ -431,12 +500,12 @@
 <div class="modal" id="channelModal" hidden>
   <div class="modal-card narrow" role="dialog" aria-modal="true" aria-labelledby="channelTitle">
     <div class="modal-head">
-      <h2 id="channelTitle">새 채널</h2>
-      <button class="icon-btn" data-close="channelModal" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <div><h2 id="channelTitle">새 채널</h2><p class="modal-sub">작업 모드에 따라 진행 방식이 달라집니다.</p></div>
+      <button class="icon-btn" data-close="channelModal" type="button" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="modal-body">
-      <div class="field-grid">
-        <div class="field small">
+      <div class="field-grid icon2">
+        <div class="field">
           <label for="channelEmoji">아이콘</label>
           <input id="channelEmoji" type="text" maxlength="4" value="💬" />
         </div>
@@ -446,17 +515,13 @@
         </div>
       </div>
       <div class="field">
-        <label for="channelMode">작업 모드</label>
-        <select id="channelMode">
-          <option value="ops">🎯 지휘·배분 — 클로드가 쪼개고 검수</option>
-          <option value="board">🏛️ 브레인스토밍 — 전원 아이디어</option>
-          <option value="lounge">☕ 자유 대화 — 짧게 답변</option>
-        </select>
+        <label>작업 모드</label>
+        <div class="mode-pick" id="channelMode" role="radiogroup"></div>
       </div>
     </div>
     <div class="modal-foot">
       <div class="foot-right">
-        <button class="btn-ghost" data-close="channelModal" type="button">취소</button>
+        <button class="btn ghost" data-close="channelModal" type="button">취소</button>
         <button class="btn primary" id="saveChannelBtn" type="button">만들기</button>
       </div>
     </div>
@@ -465,25 +530,49 @@
 
 <!-- ============ ARTIFACT MODAL ============ -->
 <div class="modal" id="artifactModal" hidden>
-  <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="artifactTitle">
+  <div class="modal-card doc" role="dialog" aria-modal="true" aria-labelledby="artifactTitle">
     <div class="modal-head">
       <div class="am-head-txt">
+        <span class="kind-tag" id="artifactKind">DOC</span>
         <h2 id="artifactTitle">산출물</h2>
-        <p class="am-meta" id="artifactMeta"></p>
+        <p class="modal-sub" id="artifactMeta"></p>
       </div>
-      <button class="icon-btn" data-close="artifactModal" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="icon-btn" data-close="artifactModal" type="button" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
     </div>
-    <div class="modal-body am-body" id="artifactBody"></div>
+    <div class="modal-body doc-body md" id="artifactBody"></div>
     <div class="modal-foot">
+      <button class="btn ghost danger" id="artifactDeleteBtn" type="button"><svg><use href="#i-trash"/></svg>삭제</button>
       <div class="foot-right">
-        <button class="btn-ghost" id="artifactCopyBtn" type="button">복사</button>
-        <button class="btn primary" id="artifactDownloadBtn" type="button">다운로드</button>
+        <button class="btn" id="artifactCopyBtn" type="button"><svg><use href="#i-copy"/></svg>복사</button>
+        <button class="btn primary" id="artifactDownloadBtn" type="button"><svg><use href="#i-download"/></svg>.md 다운로드</button>
       </div>
     </div>
   </div>
 </div>
 
-<div class="toast" id="toast" hidden></div>
+<!-- ============ CONFIRM ============ -->
+<div class="modal" id="confirmModal" hidden>
+  <div class="modal-card narrow confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+    <div class="modal-head"><h2 id="confirmTitle">확인</h2></div>
+    <div class="modal-body"><p id="confirmBody"></p></div>
+    <div class="modal-foot">
+      <div class="foot-right">
+        <button class="btn ghost" id="confirmCancel" type="button">취소</button>
+        <button class="btn primary" id="confirmOk" type="button">확인</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ COMMAND PALETTE ============ -->
+<div class="modal palette-wrap" id="paletteModal" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="명령 팔레트">
+    <div class="palette-input"><svg><use href="#i-search"/></svg><input id="paletteInput" type="text" placeholder="채널 이동, 보기 전환, 프리셋 시작…" autocomplete="off" spellcheck="false" aria-label="명령 검색" /><kbd>Esc</kbd></div>
+    <div class="palette-list" id="paletteList" role="listbox" aria-label="명령 목록"></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script type="module" src="app.js"></script>
 </body>

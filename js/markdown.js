@@ -12,6 +12,12 @@
 const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
 
+/** 저장소에서 온 색상 값을 #rrggbb 로 제한합니다(스타일 주입 방지). */
+export function safeColor(c, fallback = '#8b8b96') {
+  const v = String(c || '').trim();
+  return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) ? v : fallback;
+}
+
 /**
  * @param {string} src 마크다운 원문
  * @param {{agents?: Array<{name:string,color:string}>}} [opts]
@@ -51,7 +57,8 @@ export function renderMarkdown(src, opts = {}) {
     s = s.replace(/@([0-9A-Za-z가-힣_]+)/g, (m, name) => {
       const a = nameMap.get(name);
       if (!a) return m;
-      return `<span class="mention" style="color:${a.color};background:${hexA(a.color, 0.16)}">@${name}</span>`;
+      const col = safeColor(a.color);
+      return `<span class="mention" style="--mc:${col};--mb:${hexA(col, 0.14)}">@${name}</span>`;
     });
     s = s.replace(/\u0001(\d+)\u0001/g, (_m, i) => `<code>${codes[Number(i)]}</code>`);
     return s;
@@ -84,7 +91,9 @@ export function renderMarkdown(src, opts = {}) {
       const idx = Number(line.trim().slice(2, -1));
       const f = fences[idx] || { lang: '', code: '' };
       out.push(
-        `<pre${f.lang ? ` data-lang="${esc(f.lang)}"` : ''}><code>${esc(f.code.replace(/\n$/, ''))}</code></pre>`
+        `<div class="code"><div class="code-head"><span>${esc(f.lang || 'text')}</span>`
+        + '<button type="button" class="code-copy" data-code-copy>복사</button></div>'
+        + `<pre tabindex="0" aria-label="${esc(f.lang || 'text')} 코드"><code>${esc(f.code.replace(/\n$/, ''))}</code></pre></div>`
       );
       i++;
       continue;
@@ -117,7 +126,8 @@ export function renderMarkdown(src, opts = {}) {
             .map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`)
             .join('')}</tbody>`
         : '';
-      out.push(`<table>${thead}${tbody}</table>`);
+      // 가로로 넘치는 표는 키보드로도 스크롤할 수 있게 포커스를 받습니다.
+      out.push(`<div class="table-wrap" tabindex="0" role="group" aria-label="표 (가로로 스크롤 가능)"><table>${thead}${tbody}</table></div>`);
       continue;
     }
 
@@ -151,10 +161,19 @@ export function renderMarkdown(src, opts = {}) {
         i++;
       }
       const tag = ordered ? 'ol' : 'ul';
+      let isTask = false;
       const html = items
-        .map((t) => `<li>${inline(t).replace(/\n/g, '<br />')}</li>`)
+        .map((t) => {
+          const task = t.match(/^\[( |x|X)\]\s+([\s\S]*)$/);
+          if (task) {
+            isTask = true;
+            const done = task[1].toLowerCase() === 'x';
+            return `<li class="task${done ? ' done' : ''}"><span class="tick" aria-hidden="true">${done ? '✓' : ''}</span><span>${inline(task[2]).replace(/\n/g, '<br />')}</span></li>`;
+          }
+          return `<li>${inline(t).replace(/\n/g, '<br />')}</li>`;
+        })
         .join('');
-      out.push(`<${tag}>${html}</${tag}>`);
+      out.push(`<${tag}${isTask ? ' class="tasks"' : ''}>${html}</${tag}>`);
       continue;
     }
 
