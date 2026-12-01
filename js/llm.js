@@ -4,14 +4,23 @@
  *   OpenAI    POST {base}/chat/completions                       (SSE, stream_options.include_usage)
  *   Anthropic POST {base}/messages                               (SSE, x-api-key + anthropic-version
  *                                                                 + anthropic-dangerous-direct-browser-access)
- *   Google    POST {base}/models/{model}:streamGenerateContent?alt=sse&key=…
+ *   Google    POST {base}/models/{model}:streamGenerateContent?alt=sse  (x-goog-api-key 헤더)
  *
  * 키는 이 브라우저(localStorage)에만 저장되고, 요청은 브라우저 → 각사 API 로 바로 나갑니다.
  *
  * 모든 함수는 공통 계약을 씁니다.
  *   chat({ provider, apiKey, baseUrl, model, messages, temperature, jsonMode, signal,
- *          onDelta(delta, full), onUsage({in, out}) }) → Promise<string>
+ *          onDelta(delta, full), onUsage({in, out}), onMeta({stop, retry}) }) → Promise<string>
  *   messages: [{ role:'system'|'user'|'assistant', content:string }]
+ *
+ * 4.0 변경점
+ *   - 일시 오류(408·409·425·5xx·529·네트워크)는 지수 백오프로 최대 2회 재시도, 429 는 retry-after 를 지켜 1회.
+ *   - 종료 사유(stop)를 공통 값으로 알려 줍니다: 'end' | 'length' | 'refusal' | 'filter'.
+ *   - Anthropic max_tokens 를 넉넉히(스트리밍 16k) — Opus 5.5·Fable 등은 thinking 이 항상 켜져 있고
+ *     thinking 토큰도 max_tokens 에 포함되므로 4k 로는 최종 종합이 잘릴 수 있습니다.
+ *   - Gemini 토큰 사용량은 스트림이 끝날 때 한 번만 보고합니다(청크마다 누적값이 와서 중복 집계되던 문제).
+ *     출력 토큰 = candidates + thoughts(사고 토큰도 출력 단가로 과금).
+ *   - Gemini 키는 URL 쿼리 대신 x-goog-api-key 헤더로 보냅니다(브라우저 기록·로그 노출 방지).
  */
 
 import {
@@ -35,8 +44,16 @@ const DEFAULT_BASE = {
 };
 
 const ANTHROPIC_VERSION = '2023-06-01';
-const ANTHROPIC_MAX_TOKENS = 4096;
-const GOOGLE_MAX_TOKENS = 8192;
+/** 스트리밍 응답 상한. thinking 토큰을 포함하므로 넉넉하게 둡니다(실제 과금은 쓴 만큼). */
+const ANTHROPIC_MAX_TOKENS_STREAM = 16000;
+/** 계획(JSON) 같은 비스트리밍 호출 상한 */
+const ANTHROPIC_MAX_TOKENS_JSON = 8192;
+const GOOGLE_MAX_TOKENS = 16384;
+
+/** 재시도 정책 */
+const RETRY_STATUS = [408, 409, 425, 500, 502, 503, 504, 529];
+const MAX_RETRIES = 2;
+const MAX_RETRY_WAIT = 8000;
 
 const joinUrl = (base, path, fallback) =>
   `${String(base || fallback).replace(/\/+$/, '')}${path}`;
@@ -79,23 +96,92 @@ function translateError(status, msg, provider) {
   return msg && !/^HTTP \d+$/.test(msg) ? `${head} ${msg}` : head;
 }
 
+const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+
+const wait = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) { reject(abortError()); return; }
+  const t = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); reject(abortError()); }, { once: true });
+});
+
+function retryAfterMs(res) {
+  const h = res.headers?.get?.('retry-after');
+  if (!h) return 0;
+  const sec = Number(h);
+  if (Number.isFinite(sec)) return Math.min(MAX_RETRY_WAIT, Math.max(0, sec * 1000));
+  const at = Date.parse(h);
+  return Number.isFinite(at) ? Math.min(MAX_RETRY_WAIT, Math.max(0, at - Date.now())) : 0;
+}
+
+/**
+ * fetch + 일시 오류 재시도. 응답 본문을 읽기 전에만 재시도하므로 스트리밍 중복은 생기지 않습니다.
+ * @param {(info:{attempt:number, wait:number, status:number}) => void} [onRetry]
+ */
+async function fetchWithRetry(url, init, { provider, onRetry } = {}) {
+  let attempt = 0;
+  let rateRetried = false;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    let res;
+    try {
+      res = await fetch(url, init);
+    } catch (e) {
+      if (e?.name === 'AbortError' || init?.signal?.aborted) throw abortError();
+      if (attempt >= MAX_RETRIES) {
+        throw new ApiError(0, `${providerById(provider).name} · 네트워크 오류로 연결하지 못했습니다. 인터넷 연결·CORS·Base URL 을 확인하세요.`, String(e?.message || e), provider);
+      }
+      attempt += 1;
+      const ms = backoff(attempt);
+      onRetry?.({ attempt, wait: ms, status: 0 });
+      await wait(ms, init?.signal);
+      continue;
+    }
+
+    if (res.ok) return res;
+
+    const retryable = RETRY_STATUS.includes(res.status) && attempt < MAX_RETRIES;
+    const rateLimited = res.status === 429 && !rateRetried;
+    if (!retryable && !rateLimited) return res;
+
+    if (rateLimited) rateRetried = true;
+    attempt += 1;
+    const ms = retryAfterMs(res) || backoff(attempt);
+    try { await res.body?.cancel(); } catch { /* noop */ }
+    onRetry?.({ attempt, wait: ms, status: res.status });
+    await wait(ms, init?.signal);
+  }
+}
+
+const backoff = (attempt) => Math.min(MAX_RETRY_WAIT, 700 * 2 ** (attempt - 1) + Math.round(Math.random() * 300));
+
+async function ensureOk(res, provider) {
+  if (res.ok) return;
+  const { msg, detail } = await readError(res);
+  throw new ApiError(res.status, translateError(res.status, msg, provider), detail, provider);
+}
+
 /** SSE 본문을 줄 단위로 읽습니다(청크 경계 처리). */
 async function* readLines(res) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, nl).replace(/\r$/, '');
-      buffer = buffer.slice(nl + 1);
-      yield line;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl).replace(/\r$/, '');
+        buffer = buffer.slice(nl + 1);
+        yield line;
+      }
     }
+    buffer += decoder.decode();
+    if (buffer.trim()) yield buffer.replace(/\r$/, '');
+  } finally {
+    try { reader.releaseLock(); } catch { /* noop */ }
   }
-  if (buffer.trim()) yield buffer.replace(/\r$/, '');
 }
 
 /** `data: {...}` 한 줄에서 JSON 을 꺼냅니다. */
@@ -113,6 +199,25 @@ const normalizeMessages = (messages = []) =>
     .filter((m) => m && typeof m.content === 'string' && m.content.trim())
     .map((m) => ({ role: m.role === 'assistant' || m.role === 'model' ? 'assistant' : m.role, content: m.content }));
 
+/** 프로바이더별 종료 사유 → 공통 값 */
+function normalizeStop(provider, raw) {
+  const r = String(raw || '').toLowerCase();
+  if (!r) return '';
+  if (provider === 'anthropic') {
+    if (r === 'max_tokens') return 'length';
+    if (r === 'refusal') return 'refusal';
+    return 'end';
+  }
+  if (provider === 'google') {
+    if (r === 'max_tokens') return 'length';
+    if (['safety', 'recitation', 'blocklist', 'prohibited_content', 'spii'].includes(r)) return 'filter';
+    return 'end';
+  }
+  if (r === 'length') return 'length';
+  if (r === 'content_filter') return 'filter';
+  return 'end';
+}
+
 /* ------------------------------------------------------------------ */
 /* OpenAI                                                              */
 /* ------------------------------------------------------------------ */
@@ -128,38 +233,40 @@ function openaiBody({ model, messages, temperature, jsonMode, stream }) {
   return body;
 }
 
-async function chatOpenAI({ apiKey, baseUrl, model, messages, temperature, jsonMode, signal, onDelta, onUsage }) {
-  const res = await fetch(joinUrl(baseUrl, '/chat/completions', DEFAULT_BASE.openai), {
+async function chatOpenAI({ apiKey, baseUrl, model, messages, temperature, jsonMode, signal, onDelta, onUsage, onMeta }) {
+  const res = await fetchWithRetry(joinUrl(baseUrl, '/chat/completions', DEFAULT_BASE.openai), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify(openaiBody({ model, messages, temperature, jsonMode, stream: !!onDelta })),
     signal,
-  });
-
-  if (!res.ok) {
-    const { msg, detail } = await readError(res);
-    throw new ApiError(res.status, translateError(res.status, msg, 'openai'), detail, 'openai');
-  }
+  }, { provider: 'openai', onRetry: (r) => onMeta?.({ retry: r }) });
+  await ensureOk(res, 'openai');
 
   if (!onDelta) {
     const j = await res.json();
     if (j?.usage && onUsage) onUsage({ in: j.usage.prompt_tokens || 0, out: j.usage.completion_tokens || 0 });
+    onMeta?.({ stop: normalizeStop('openai', j?.choices?.[0]?.finish_reason) });
     return j?.choices?.[0]?.message?.content?.trim() || '';
   }
 
   let full = '';
+  let stop = '';
   for await (const line of readLines(res)) {
     const json = dataOf(line);
     if (!json) continue;
-    const delta = json?.choices?.[0]?.delta?.content;
+    if (json.error) throw new ApiError(0, translateError(0, json.error.message || '스트림 오류', 'openai'), '', 'openai');
+    const choice = json?.choices?.[0];
+    const delta = choice?.delta?.content;
     if (delta) {
       full += delta;
       onDelta(delta, full);
     }
+    if (choice?.finish_reason) stop = choice.finish_reason;
     if (json?.usage && onUsage) {
       onUsage({ in: json.usage.prompt_tokens || 0, out: json.usage.completion_tokens || 0 });
     }
   }
+  onMeta?.({ stop: normalizeStop('openai', stop) });
   return full.trim();
 }
 
@@ -179,23 +286,25 @@ function anthropicParts({ messages, jsonMode }) {
     else merged.push({ ...t });
   });
   if (!merged.length || merged[0].role !== 'user') merged.unshift({ role: 'user', content: '(계속)' });
+  // 최신 Claude 모델은 assistant 프리필을 거부하므로 마지막 턴은 항상 user 로 둡니다.
+  if (merged[merged.length - 1].role !== 'user') merged.push({ role: 'user', content: '이어서 답해 주세요.' });
   const sys = jsonMode
     ? `${system}\n\n[출력 형식] 설명·인사·코드펜스 없이 JSON 객체 하나만 출력한다.`.trim()
     : system;
   return { system: sys, messages: merged };
 }
 
-async function chatAnthropic({ apiKey, baseUrl, model, messages, jsonMode, signal, onDelta, onUsage }) {
+async function chatAnthropic({ apiKey, baseUrl, model, messages, jsonMode, signal, onDelta, onUsage, onMeta }) {
   const { system, messages: turns } = anthropicParts({ messages, jsonMode });
   const body = {
     model,
-    max_tokens: ANTHROPIC_MAX_TOKENS,
+    max_tokens: onDelta ? ANTHROPIC_MAX_TOKENS_STREAM : ANTHROPIC_MAX_TOKENS_JSON,
     messages: turns,
     stream: !!onDelta,
   };
   if (system) body.system = system;
 
-  const res = await fetch(joinUrl(baseUrl, '/messages', DEFAULT_BASE.anthropic), {
+  const res = await fetchWithRetry(joinUrl(baseUrl, '/messages', DEFAULT_BASE.anthropic), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -206,21 +315,20 @@ async function chatAnthropic({ apiKey, baseUrl, model, messages, jsonMode, signa
     },
     body: JSON.stringify(body),
     signal,
-  });
-
-  if (!res.ok) {
-    const { msg, detail } = await readError(res);
-    throw new ApiError(res.status, translateError(res.status, msg, 'anthropic'), detail, 'anthropic');
-  }
+  }, { provider: 'anthropic', onRetry: (r) => onMeta?.({ retry: r }) });
+  await ensureOk(res, 'anthropic');
 
   if (!onDelta) {
     const j = await res.json();
     if (j?.usage && onUsage) onUsage({ in: j.usage.input_tokens || 0, out: j.usage.output_tokens || 0 });
-    return (j?.content || []).map((b) => b?.text || '').join('').trim();
+    onMeta?.({ stop: normalizeStop('anthropic', j?.stop_reason) });
+    // thinking 블록은 제외하고 text 블록만 씁니다.
+    return (j?.content || []).filter((b) => b?.type === 'text').map((b) => b.text || '').join('').trim();
   }
 
   let full = '';
-  let usage = { in: 0, out: 0 };
+  let stop = '';
+  const usage = { in: 0, out: 0 };
   for await (const line of readLines(res)) {
     const json = dataOf(line);
     if (!json) continue;
@@ -230,7 +338,8 @@ async function chatAnthropic({ apiKey, baseUrl, model, messages, jsonMode, signa
         usage.out = json?.message?.usage?.output_tokens || usage.out;
         break;
       case 'content_block_delta': {
-        const t = json?.delta?.text;
+        // text_delta 만 말풍선에 씁니다(thinking_delta·signature_delta 제외).
+        const t = json?.delta?.type === 'text_delta' || json?.delta?.text != null ? json?.delta?.text : '';
         if (t) {
           full += t;
           onDelta(t, full);
@@ -239,6 +348,8 @@ async function chatAnthropic({ apiKey, baseUrl, model, messages, jsonMode, signa
       }
       case 'message_delta':
         if (json?.usage?.output_tokens) usage.out = json.usage.output_tokens;
+        if (json?.usage?.input_tokens) usage.in = json.usage.input_tokens;
+        if (json?.delta?.stop_reason) stop = json.delta.stop_reason;
         break;
       case 'error':
         throw new ApiError(0, translateError(0, json?.error?.message || '스트림 오류', 'anthropic'), '', 'anthropic');
@@ -247,6 +358,7 @@ async function chatAnthropic({ apiKey, baseUrl, model, messages, jsonMode, signa
     }
   }
   if (onUsage && (usage.in || usage.out)) onUsage(usage);
+  onMeta?.({ stop: normalizeStop('anthropic', stop) });
   return full.trim();
 }
 
@@ -264,37 +376,30 @@ function googleBody({ messages, temperature, jsonMode, model }) {
 
   const body = { contents };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
-  if (Object.keys(generationConfig).length) body.generationConfig = generationConfig;
+  body.generationConfig = generationConfig;
   return body;
 }
 
-const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const GEMINI_BASE = DEFAULT_BASE.google;
 
-async function chatGoogle({ apiKey, baseUrl, model, messages, temperature, jsonMode, signal, onDelta, onUsage }) {
+async function chatGoogle({ apiKey, baseUrl, model, messages, temperature, jsonMode, signal, onDelta, onUsage, onMeta }) {
   const base = String(baseUrl || GEMINI_BASE).replace(/\/+$/, '');
   const id = String(model || '').replace(/^models\//, '');
   const method = onDelta ? 'streamGenerateContent' : 'generateContent';
-  const url = `${base}/models/${encodeURIComponent(id)}:${method}?key=${encodeURIComponent(apiKey)}${onDelta ? '&alt=sse' : ''}`;
+  const url = `${base}/models/${encodeURIComponent(id)}:${method}${onDelta ? '?alt=sse' : ''}`;
 
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(googleBody({ messages, temperature, jsonMode, model: id })),
     signal,
-  });
+  }, { provider: 'google', onRetry: (r) => onMeta?.({ retry: r }) });
+  await ensureOk(res, 'google');
 
-  if (!res.ok) {
-    const { msg, detail } = await readError(res);
-    throw new ApiError(res.status, translateError(res.status, msg, 'google'), detail, 'google');
-  }
-
-  const pickUsage = (meta) => {
-    if (!meta || !onUsage) return;
-    onUsage({
-      in: meta.promptTokenCount || 0,
-      out: meta.candidatesTokenCount || meta.thoughtsTokenCount || 0,
-    });
-  };
+  const usageOf = (meta) => (meta ? {
+    in: meta.promptTokenCount || 0,
+    out: (meta.candidatesTokenCount || 0) + (meta.thoughtsTokenCount || 0),
+  } : null);
   const textOf = (cand) =>
     (cand?.content?.parts || [])
       .filter((p) => p && !p.thought && typeof p.text === 'string')
@@ -303,25 +408,36 @@ async function chatGoogle({ apiKey, baseUrl, model, messages, temperature, jsonM
 
   if (!onDelta) {
     const j = await res.json();
-    pickUsage(j?.usageMetadata);
+    const u = usageOf(j?.usageMetadata);
+    if (u && onUsage) onUsage(u);
+    onMeta?.({ stop: normalizeStop('google', j?.candidates?.[0]?.finishReason) });
     return (j?.candidates || []).map(textOf).join('').trim();
   }
 
   let full = '';
+  let stop = '';
+  let lastUsage = null;
   for await (const line of readLines(res)) {
     const json = dataOf(line);
     if (!json) continue;
+    if (json.error) throw new ApiError(json.error.code || 0, translateError(json.error.code || 0, json.error.message, 'google'), '', 'google');
     const chunk = (json?.candidates || []).map(textOf).join('');
     if (chunk) {
       full += chunk;
       onDelta(chunk, full);
     }
-    pickUsage(json?.usageMetadata);
+    // usageMetadata 는 청크마다 "누적값"으로 옵니다 → 마지막 값만 씁니다.
+    const u = usageOf(json?.usageMetadata);
+    if (u) lastUsage = u;
+    const fr = json?.candidates?.[0]?.finishReason;
+    if (fr) stop = fr;
     const blocked = json?.promptFeedback?.blockReason;
     if (blocked) {
       throw new ApiError(0, `Google · 요청이 안전 정책으로 차단되었습니다 (${blocked}).`, '', 'google');
     }
   }
+  if (lastUsage && onUsage) onUsage(lastUsage);
+  onMeta?.({ stop: normalizeStop('google', stop) });
   return full.trim();
 }
 
@@ -334,7 +450,7 @@ async function chatGoogle({ apiKey, baseUrl, model, messages, temperature, jsonM
  */
 export async function chat({
   provider, apiKey, baseUrl, model, messages,
-  temperature = 0.8, signal, onDelta = null, onUsage = null, jsonMode = false,
+  temperature = 0.8, signal, onDelta = null, onUsage = null, onMeta = null, jsonMode = false,
 }) {
   const pid = provider || providerOfModel(model);
   const meta = providerById(pid);
@@ -350,7 +466,7 @@ export async function chat({
   }
 
   const msgs = normalizeMessages(messages);
-  const args = { apiKey, baseUrl, model, messages: msgs, temperature, signal, onDelta, onUsage, jsonMode };
+  const args = { apiKey, baseUrl, model, messages: msgs, temperature, signal, onDelta, onUsage, onMeta, jsonMode };
 
   switch (pid) {
     case 'anthropic': return chatAnthropic(args);
@@ -369,34 +485,38 @@ export async function testKey({ provider, apiKey, baseUrl }) {
   if (!apiKey) throw new ApiError(0, `${meta.name} API 키를 먼저 입력하세요.`, '', pid);
 
   let res;
-  if (pid === 'openai') {
-    res = await fetch(joinUrl(baseUrl, '/models', DEFAULT_BASE.openai), {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-  } else if (pid === 'anthropic') {
-    res = await fetch(joinUrl(baseUrl, '/models?limit=100', DEFAULT_BASE.anthropic), {
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': ANTHROPIC_VERSION,
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-    });
-  } else {
-    const base = String(baseUrl || GEMINI_BASE).replace(/\/+$/, '');
-    res = await fetch(`${base}/models?key=${encodeURIComponent(apiKey)}&pageSize=200`);
+  try {
+    if (pid === 'openai') {
+      res = await fetch(joinUrl(baseUrl, '/models', DEFAULT_BASE.openai), {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+    } else if (pid === 'anthropic') {
+      res = await fetch(joinUrl(baseUrl, '/models?limit=100', DEFAULT_BASE.anthropic), {
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': ANTHROPIC_VERSION,
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+      });
+    } else {
+      const base = String(baseUrl || GEMINI_BASE).replace(/\/+$/, '');
+      res = await fetch(`${base}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } });
+    }
+  } catch (e) {
+    throw new ApiError(0, `${meta.name} · 네트워크 오류로 연결하지 못했습니다. 인터넷 연결·CORS·Base URL 을 확인하세요.`, String(e?.message || e), pid);
   }
 
-  if (!res.ok) {
-    const { msg } = await readError(res);
-    throw new ApiError(res.status, translateError(res.status, msg, pid), '', pid);
-  }
+  await ensureOk(res, pid);
 
   const j = await res.json();
   const list = pid === 'google' ? (j?.models || []) : (j?.data || []);
   const usable = pid === 'google'
     ? list.filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     : list;
-  return { ok: true, count: usable.length };
+  const ids = usable
+    .map((m) => String(m.id || m.name || '').replace(/^models\//, ''))
+    .filter(Boolean);
+  return { ok: true, count: usable.length, ids };
 }
 
 /** 채팅 요청에 쓸 실제 endpoint (설정 화면 표시용) */

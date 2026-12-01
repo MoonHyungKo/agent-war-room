@@ -1,0 +1,25 @@
+# 푸시·PR 마다 단위 테스트 + 브라우저 검증(데모·모의 3사·접근성)을 돌립니다.
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: 단위 테스트
+        run: npm run test:unit
+      - name: 브라우저 설치
+        run: npx playwright install --with-deps chromium
+      - name: 브라우저 검증
+        run: |
+          python3 -m http.server 8080 &
+          sleep 1
+          node tests/verify.cjs http://localhost:8080/

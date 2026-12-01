@@ -12,6 +12,7 @@
  */
 
 import { isLeadId, leadOf, josa } from './config.js';
+import { reviewTargets } from './engine.js';
 
 const sleep = (ms, signal) =>
   new Promise((resolve, reject) => {
@@ -205,18 +206,46 @@ function opsScript({ prompt, agents, settings }) {
     '| 항목 | 내용 |',
     '|---|---|',
     '| 포지셔닝 | 브랜드 톤 그대로, 촬영 없이 3일 |',
-    '| 메인 헤드라인 | 브랜드 톤 그대로, 이미지는 3일 안에. |',
+    '| 메인 헤드라인 | 브랜드 톤 그대로, 이미지는 3일 안에. (검수 반영본) |',
     '| 컨셉 | Quiet Studio(자연광·필름 그레인) · 숏폼만 Neon Craft |',
     '| 채널 | 릴스(인지) → 스레드(신뢰) → 랜딩(전환), 주 3회 |',
     '| 제작 | 12컷 · 컷당 20~30분 · 촬영 없음 |',
     '',
     '### 다음 액션',
     '1. 랜딩에 ‘3컷 무료 테스트’ 신청 폼 연결',
-    '2. 대행사 평균 단가 비교표 1장 준비 (리스크 방지)',
-    '3. 1주차 릴스 3편 썸네일 A/B 테스트',
+    '2. 대행사 평균 단가 비교표 1장 준비 (비교 문구는 이때만 사용)',
+    '3. 3주차 무료 3컷 발송은 8건으로 — 1.5일 여유 확보',
   ].join('\n');
 
   return { steps, planText, block: opsBlocks({ agents }), finalText, artifactTitle: `${titleTopic} 캠페인 기획안` };
+}
+
+/** 검수 → 수정 라운드 대본 (지휘실) */
+function revisionText(agent, reviewerName) {
+  const bank = {
+    keyring: [
+      `▶ 수정: @${reviewerName} 의견 1·2번 반영 — 근거 없는 비교 표현을 빼고 “촬영 0회”를 “촬영 없이”로 바꿨습니다.`,
+      '',
+      '**헤드라인 (최종)**',
+      '1. 브랜드 톤 그대로, 이미지는 3일 안에.',
+      '2. 촬영 없이 완성하는 시즌 캠페인 12컷.',
+      '3. 콘셉트만 주시면, 3일 뒤 캠페인이 도착합니다.',
+      '',
+      '- 대행사 비교 문구는 **비교표를 붙일 때만** 사용합니다.',
+      '- CTA: “3컷 무료로 테스트해보기 (수정 2회 포함)”',
+    ].join('\n'),
+    beff: [
+      `▶ 수정: @${reviewerName} 요청대로 3주차 발송 분량을 8건으로 줄여 일정 여유를 만들었습니다.`,
+      '',
+      '- [x] **1주** — 12컷 제작 · 랜딩 히어로 교체 · 신청 폼 연결',
+      '- [x] **2주** — 릴스 3편 업로드 · 헤드라인 A/B',
+      '- [ ] **3주** — 무료 3컷 발송 **8건**(반나절) · 상담 스크립트',
+      '- [ ] **4주** — 상담 전환 목표 **8건** 점검 · 잘 된 컷 템플릿화',
+      '',
+      '여유 1.5일 확보 — 병목이 풀렸습니다.',
+    ].join('\n'),
+  };
+  return bank[agent.id] || `▶ 수정: @${reviewerName} 의견을 반영해 수정본을 냈습니다.\n\n- 지적된 표현을 고치고 근거를 붙였습니다.`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -410,6 +439,20 @@ function shortReply(agent, prompt) {
 /* ------------------------------------------------------------------ */
 /* 실행                                                                */
 /* ------------------------------------------------------------------ */
+/** 동시성 제한 병렬 실행 (engine.js 와 같은 동작) */
+async function pool(items, limit, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i;
+      i += 1;
+      // eslint-disable-next-line no-await-in-loop
+      await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+}
+
 export async function runDemo({
   prompt, mention = null, all = false, mode = 'ops', agents, settings = {}, signal, emit,
 }) {
@@ -421,23 +464,33 @@ export async function runDemo({
 
   const modelFor = (agent) => agent.model || settings.model || 'gpt-6.2-sol';
 
-  const say = async (agent, text, kind = 'msg') => {
+  const say = async (agent, text, kind = 'msg', { revision = false } = {}) => {
     const model = modelFor(agent);
-    ev({ type: 'agent-start', agentId: agent.id, kind, model });
-    await typeOut(text, {
-      signal, speed,
-      onDelta: (d, full) => ev({ type: 'agent-delta', agentId: agent.id, delta: d, full }),
-    });
-    ev({ type: 'agent-end', agentId: agent.id, kind });
+    ev({ type: 'agent-start', agentId: agent.id, kind, model, revision });
+    try {
+      await typeOut(text, {
+        signal, speed,
+        onDelta: (d, full) => ev({ type: 'agent-delta', agentId: agent.id, delta: d, full }),
+      });
+    } catch (e) {
+      ev({ type: 'agent-end', agentId: agent.id, kind, ok: false, aborted: true });
+      throw e;
+    }
+    ev({ type: 'agent-end', agentId: agent.id, kind, ok: true });
     ev({ type: 'usage', agentId: agent.id, usage: fakeUsage(prompt, text), model });
   };
 
   try {
-    /* ---- 라운지: 대장이 바로 짧게 ---- */
-    if (mode === 'lounge' && !mention && !all) {
-      ev({ type: 'status', text: `${lead.name} 답변 중…` });
+    /* ---- 라운지: 대장(또는 지목된 에이전트)이 바로 짧게 ---- */
+    if (mode === 'lounge' && !all) {
+      const who = mention && has(mention.id) ? mention : lead;
+      ev({ type: 'plan', steps: [{ agentId: who.id, task: '가볍게 짧게 답한다', model: modelFor(who) }], note: '', artifactTitle: '' });
+      ev({ type: 'status', text: `${who.name} 답변 중…` });
       await sleep(420 / speed, signal);
-      await say(lead, shortReply(lead, prompt));
+      const stage = who.stage || 'create';
+      ev({ type: 'stage', id: stage, status: 'active' });
+      await say(who, shortReply(who, prompt));
+      ev({ type: 'stage', id: stage, status: 'done' });
       ev({ type: 'status', text: '완료 (데모)' });
       ev({ type: 'end', reason: 'done' });
       return;
@@ -447,7 +500,7 @@ export async function runDemo({
     const script = all
       ? {
         steps: others.map((a) => ({ agentId: a.id, task: `${a.roleKo} 관점에서 핵심 한 가지`, model: modelFor(a) })),
-        planText: `전원 한마디씩 듣겠습니다.\n\n${others.map((a) => `@${a.name}`).join(' ')}`,
+        planText: `▶ 전원 한마디씩 동시에 듣겠습니다.\n\n${others.map((a) => `@${a.name}`).join(' ')}`,
         block: {},
         finalText: [
           '## 정리',
@@ -467,11 +520,12 @@ export async function runDemo({
       ...s,
       model: s.model || modelOf(agents, settings, s.agentId),
     }));
+    const parallel = all || mode === 'board';
 
     ev({ type: 'stage', id: 'plan', status: 'active' });
     ev({ type: 'status', text: `${lead.name}${josa(lead.name, '이', '가')} 계획을 세우는 중…` });
     await sleep(480 / speed, signal);
-    ev({ type: 'plan', steps: script.steps, note: '', artifactTitle: script.artifactTitle });
+    ev({ type: 'plan', steps: script.steps, note: '', artifactTitle: script.artifactTitle, parallel });
     await say(lead, script.planText, 'plan');
     ev({ type: 'stage', id: 'plan', status: 'done' });
 
@@ -482,34 +536,54 @@ export async function runDemo({
     }
 
     /* ---- 단계 실행 ---- */
-    for (const step of script.steps) {
+    const runStep = async (step, idx) => {
       const id = step.agentId;
-      if (!id) continue;
       const agent = agents.find((a) => a.id === id);
-      if (!agent) continue;
-      if (mention && mention.id === id) continue;
-
+      if (!agent) return;
       const stage = agent.stage || 'create';
       ev({ type: 'stage', id: stage, status: 'active' });
-      ev({ type: 'status', text: `${agent.name} 작업 중…` });
-      await sleep(360 / speed, signal);
-
-      const text = all || !script.block[id]
-        ? shortReply(agent, prompt)
-        : script.block[id];
+      ev({ type: 'status', text: parallel ? `${others.length}명이 동시에 작업 중…` : `${agent.name} 작업 중…` });
+      await sleep((parallel ? 180 + (idx % 3) * 260 : 360) / speed, signal);
+      const text = all || !script.block[id] ? shortReply(agent, prompt) : script.block[id];
       await say(agent, text);
       ev({ type: 'stage', id: stage, status: 'done' });
-      await sleep(240 / speed, signal);
+      if (!parallel) await sleep(240 / speed, signal);
+    };
+
+    const steps = script.steps.filter((s) => s.agentId && !(mention && mention.id === s.agentId));
+    if (parallel) await pool(steps, 3, runStep);
+    else {
+      for (let i = 0; i < steps.length; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await runStep(steps[i], i);
+      }
+    }
+
+    /* ---- 검수 → 수정 라운드 (지휘실) ---- */
+    if (!parallel && mode === 'ops' && settings.reviewLoop !== false) {
+      const reviewer = agents.find((a) => (a.stage || '') === 'review' && script.block[a.id]);
+      const targets = reviewer ? reviewTargets(script.block[reviewer.id], agents, { leadId: lead.id, reviewerId: reviewer.id }) : [];
+      if (targets.length) {
+        ev({ type: 'plan-add', steps: targets.map((a) => ({ agentId: a.id, task: `${reviewer.name} 의견 반영 수정본`, model: modelFor(a), revision: true })) });
+        ev({ type: 'status', text: `검수 의견을 반영하는 중… (${targets.map((a) => a.name).join(', ')})` });
+        for (const agent of targets) {
+          const stage = agent.stage || 'create';
+          ev({ type: 'stage', id: stage, status: 'active' });
+          // eslint-disable-next-line no-await-in-loop
+          await sleep(300 / speed, signal);
+          // eslint-disable-next-line no-await-in-loop
+          await say(agent, revisionText(agent, reviewer.name), 'msg', { revision: true });
+          ev({ type: 'stage', id: stage, status: 'done' });
+        }
+      }
     }
 
     /* ---- 최종 ---- */
-    if (mode !== 'lounge' || all) {
-      ev({ type: 'stage', id: 'final', status: 'active' });
-      ev({ type: 'status', text: `${lead.name}${josa(lead.name, '이', '가')} 결과를 종합하는 중…` });
-      await sleep(380 / speed, signal);
-      await say(lead, script.finalText, 'final');
-      ev({ type: 'stage', id: 'final', status: 'done' });
-    }
+    ev({ type: 'stage', id: 'final', status: 'active' });
+    ev({ type: 'status', text: `${lead.name}${josa(lead.name, '이', '가')} 결과를 종합하는 중…` });
+    await sleep(380 / speed, signal);
+    await say(lead, script.finalText, 'final');
+    ev({ type: 'stage', id: 'final', status: 'done' });
 
     ev({ type: 'status', text: '완료 (데모)' });
     ev({ type: 'end', reason: 'done' });

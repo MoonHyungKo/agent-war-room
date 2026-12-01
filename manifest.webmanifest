@@ -1,16 +1,19 @@
 {
-  "name": "Agent War Room — 멀티에이전트 채팅방",
+  "name": "Agent War Room — 멀티에이전트 작업실",
   "short_name": "War Room",
-  "description": "AI 에이전트 8명이 한 방에서 협업해 결과를 만드는 멀티에이전트 채팅방",
+  "description": "AI 에이전트 팀이 한 방에서 계획·분담·검수·종합까지 해내는 멀티에이전트 작업실",
   "lang": "ko",
   "dir": "ltr",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#08080b",
-  "theme_color": "#08080b",
-  "categories": ["productivity", "business"],
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "categories": [
+    "productivity",
+    "business"
+  ],
   "icons": [
     {
       "src": "icon.svg",

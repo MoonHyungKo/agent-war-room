@@ -1,5 +1,4 @@
-# 개발용 검증 스크립트와 스크린샷은 배포에서 제외합니다 (용량 절감)
-tests/
+# 개발용 스크린샷은 저장소에서 제외합니다 (tests/ 는 작아서 함께 둡니다)
 screenshots/
 
 # 파이썬 캐시
@@ -11,3 +10,7 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# 개발 의존성
+node_modules/
+package-lock.json

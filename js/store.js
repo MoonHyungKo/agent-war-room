@@ -21,6 +21,8 @@ import {
   DEFAULT_MEMO, CHANNELS, PROVIDERS, LEGACY_AGENTS, defaultAgent,
 } from './config.js';
 
+export const KEYS_SESSION = 'awr.keys';
+
 export const uid = (p = 'id') =>
   `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
@@ -52,7 +54,12 @@ export function defaultChannels() {
 
 export function load() {
   const v2 = readJSON(STORAGE_KEY);
-  const v1 = readJSON(LEGACY_KEY); // 이전 버전 대화 보존용
+  const v1 = v2 ? null : readJSON(LEGACY_KEY); // 이전 버전 대화 보존용
+  return fromSaved(v2, v1);
+}
+
+/** 저장 형식(awr.v2 / awr.v1) → 앱 상태. 백업 가져오기에도 씁니다. */
+export function fromSaved(v2, v1 = null) {
   const saved = v2 || v1;
 
   const settings = normalizeSettings(saved?.settings);
@@ -83,7 +90,8 @@ export function load() {
     ? (v2?.activeChannelId || v1?.activeRoomId)
     : (channels.find((c) => c.mode === 'ops')?.id || channels[0].id);
 
-  return { version: 2, appVersion: APP_VERSION, team: TEAM_REV, settings, agents, channels, activeChannelId };
+  const view = ['chat', 'workroom', 'agents', 'memo'].includes(v2?.view) ? v2.view : 'chat';
+  return { version: 2, appVersion: APP_VERSION, team: TEAM_REV, settings, agents, channels, activeChannelId, view };
 }
 
 function normalizeSettings(raw) {
@@ -109,9 +117,26 @@ function normalizeSettings(raw) {
   out.model = String(raw.model || out.model).trim() || out.model;
   out.demo = raw.demo !== false;
   out.temperature = Number.isFinite(raw.temperature) ? raw.temperature : out.temperature;
-  out.speed = Number.isFinite(raw.speed) && raw.speed > 0 ? raw.speed : 1;
+  out.speed = Number.isFinite(raw.speed) && raw.speed > 0 ? Math.min(4, raw.speed) : 1;
+  out.temperature = Math.min(2, Math.max(0, out.temperature));
   out.theme = raw.theme === 'light' ? 'light' : 'dark';
+  out.reviewLoop = raw.reviewLoop !== false;
+  out.keyStorage = raw.keyStorage === 'session' ? 'session' : 'local';
+  out.models = {};
+  PROVIDERS.forEach((p) => {
+    const list = raw.models?.[p.id];
+    if (Array.isArray(list) && list.length) out.models[p.id] = list.filter((x) => typeof x === 'string').slice(0, 500);
+  });
+  // '이 탭에서만' 보관이면 키는 sessionStorage 에서 읽습니다.
+  if (out.keyStorage === 'session') {
+    const sess = readSession();
+    PROVIDERS.forEach((p) => { out.providers[p.id].apiKey = String(sess?.[p.id] || '').trim(); });
+  }
   return out;
+}
+
+function readSession() {
+  try { return JSON.parse(sessionStorage.getItem(KEYS_SESSION) || 'null'); } catch { return null; }
 }
 
 function normalizeChannel(c, sub = EMPTY_SUB) {
@@ -158,6 +183,9 @@ function normalizeChannel(c, sub = EMPTY_SUB) {
     artifacts,
     memo: { ...DEFAULT_MEMO, ...(c.memo || {}) },
     usage,
+    lastPrompt: typeof c.lastPrompt === 'string' ? c.lastPrompt : '',
+    memory: c.memory && typeof c.memory.text === 'string' && c.memory.text.trim() ? { text: c.memory.text, uptoId: c.memory.uptoId || '', count: c.memory.count || 0 } : null,
+    lastRun: c.lastRun && typeof c.lastRun === 'object' ? c.lastRun : null,
   };
 }
 
@@ -193,7 +221,7 @@ function normalizeAgents(list, teamRev = 0) {
     emoji: a.emoji || '🤖',
     role: a.role || 'Agent',
     roleKo: a.roleKo || a.role || '전문 에이전트',
-    color: a.color || '#6ee7f9',
+    color: /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(a.color || '')) ? a.color : '#6ee7f9',
     stage: a.stage || 'create',
     system: a.system || '',
     model: typeof a.model === 'string' ? a.model.trim() : '',
@@ -267,29 +295,86 @@ function readJSON(key) {
   }
 }
 
-export function save(state) {
-  try {
-    const payload = {
-      version: 2,
-      appVersion: APP_VERSION,
-      team: TEAM_REV,
-      settings: state.settings,
-      agents: state.agents.map(({ _busy, ...a }) => a),
-      channels: state.channels.map((ch) => ({
+/** 저장용 순수 데이터(실행 중 임시 필드 제거) */
+export function serialize(state, { includeKeys = true } = {}) {
+  const settings = structuredClone(state.settings);
+  if (!includeKeys) {
+    Object.values(settings.providers || {}).forEach((p) => { if (p) p.apiKey = ''; });
+  }
+  return {
+    version: 2,
+    appVersion: APP_VERSION,
+    team: TEAM_REV,
+    settings,
+    agents: state.agents.map(({ _busy, ...a }) => a),
+    // '_' 로 시작하는 필드는 실행 중 임시 값(진행 상태·첨부 원문 등)이라 저장하지 않습니다.
+    channels: state.channels.map((raw) => {
+      const ch = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')));
+      return {
         ...ch,
         messages: ch.messages.map(({ streaming, ...m }) => m).slice(-200),
         artifacts: (ch.artifacts || []).slice(-60),
-      })),
-      activeChannelId: state.activeChannelId,
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      };
+    }),
+    activeChannelId: state.activeChannelId,
+    view: state.view,
+  };
+}
+
+/** @returns {boolean} 저장 성공 여부(용량 초과 시 false) */
+export function save(state) {
+  try {
+    const session = state.settings?.keyStorage === 'session';
+    // '이 탭에서만' 보관이면 키는 localStorage 에 남기지 않고 sessionStorage 에만 둡니다.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(serialize(state, { includeKeys: !session })));
+    try {
+      if (session) {
+        const keys = {};
+        PROVIDERS.forEach((p) => { keys[p.id] = state.settings.providers?.[p.id]?.apiKey || ''; });
+        sessionStorage.setItem(KEYS_SESSION, JSON.stringify(keys));
+      } else {
+        sessionStorage.removeItem(KEYS_SESSION);
+      }
+    } catch { /* sessionStorage 불가 환경 */ }
+    return true;
   } catch (e) {
     console.warn('[store] 저장 실패(용량 초과 가능):', e);
+    return false;
   }
 }
 
 export function reset() {
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* noop */ }
+  try { sessionStorage.removeItem(KEYS_SESSION); } catch { /* noop */ }
+  try { localStorage.removeItem(LEGACY_KEY); } catch { /* noop */ }
+}
+
+/* ------------------------------------------------------------------ */
+/* 백업 내보내기 / 가져오기                                              */
+/* ------------------------------------------------------------------ */
+export function exportBackup(state, { includeKeys = false } = {}) {
+  return JSON.stringify({ kind: 'agent-war-room-backup', exportedAt: new Date().toISOString(), ...serialize(state, { includeKeys }) }, null, 2);
+}
+
+/**
+ * 백업 JSON → 상태. 키가 비어 있는 백업이면 지금 브라우저의 키를 유지합니다.
+ * @throws {Error} 형식이 맞지 않을 때
+ */
+export function importBackup(text, currentSettings = null) {
+  let raw;
+  try { raw = JSON.parse(text); } catch { throw new Error('JSON 형식이 아닙니다.'); }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.agents) || !Array.isArray(raw.channels)) {
+    throw new Error('Agent War Room 백업 파일이 아닙니다.');
+  }
+  const next = fromSaved({ ...raw, settings: { ...(raw.settings || {}), keyStorage: currentSettings?.keyStorage || raw.settings?.keyStorage } });
+  if (currentSettings) {
+    PROVIDERS.forEach((p) => {
+      if (!next.settings.providers[p.id].apiKey && currentSettings.providers?.[p.id]?.apiKey) {
+        next.settings.providers[p.id].apiKey = currentSettings.providers[p.id].apiKey;
+      }
+    });
+  }
+  return next;
 }
 
 /* ------------------------------------------------------------------ */
@@ -323,7 +408,7 @@ export function totalUsage(channels) {
 /* ------------------------------------------------------------------ */
 export function exportChannelMarkdown(channel, agents) {
   const nameOf = (id) => agents.find((a) => a.id === id)?.name || '에이전트';
-  const head = `# ${channel.name}\n\n- 내보낸 시각: ${new Date().toLocaleString('ko-KR')}\n- 모드: ${channel.mode}\n- 메시지: ${channel.messages.length}개 · 산출물: ${channel.artifacts.length}개\n\n---\n`;
+  const head = `# ${channel.emoji || ''} ${channel.name}\n\n- 내보낸 시각: ${new Date().toLocaleString('ko-KR')}\n- 모드: ${channel.mode}\n- 메시지: ${channel.messages.length}개 · 산출물: ${(channel.artifacts || []).length}개\n\n---\n`;
   const body = channel.messages.map((m) => {
     if (m.role === 'user') return `## 👤 나\n\n${m.text}\n`;
     if (m.role === 'notice') return `> ⚠️ ${m.text}\n`;
@@ -337,8 +422,8 @@ export function artifactMarkdown(artifact, agents) {
   return `# ${artifact.title}\n\n> ${artifact.channelName || ''} · ${agent?.name || '에이전트'} · ${new Date(artifact.createdAt).toLocaleString('ko-KR')}\n\n---\n\n${artifact.text}\n`;
 }
 
-export function download(filename, text) {
-  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+export function download(filename, text, type = 'text/markdown;charset=utf-8') {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

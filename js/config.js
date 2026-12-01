@@ -12,7 +12,7 @@
 
 export const STORAGE_KEY = 'awr.v2';
 export const LEGACY_KEY = 'awr.v1';
-export const APP_VERSION = '3.1.0';
+export const APP_VERSION = '5.0.0';
 
 /**
  * 팀 구성 버전. 올리면 store.js 가 저장된 에이전트를 새 기본 구성으로 한 번만 업그레이드합니다.
@@ -49,9 +49,9 @@ export const PROVIDERS = [
     keyPrefix: 'AIza', docs: 'https://aistudio.google.com/apikey',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyLabel: 'Google AI Studio API Key',
-    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse',  // 키: x-goog-api-key 헤더
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    note: '키는 URL 의 ?key= 파라미터로 전달됩니다(AI Studio API 키).',
+    note: 'AI Studio API 키를 x-goog-api-key 헤더로 보냅니다(URL 에 키를 남기지 않음).',
   },
 ];
 
@@ -91,10 +91,10 @@ export const STAGES = [
 /* 탭                                                                  */
 /* ------------------------------------------------------------------ */
 export const TABS = [
-  { id: 'chat',      name: '회의실',        icon: '💬', hint: '에이전트들과 실시간 협업' },
-  { id: 'workroom',  name: '작업실',        icon: '🗂️', hint: '완성된 산출물 모음' },
-  { id: 'agents',    name: '에이전트 현황', icon: '📊', hint: '모델·상태·실적·토큰·비용' },
-  { id: 'memo',      name: '공유 메모',     icon: '📌', hint: '모든 에이전트가 참고하는 브리프' },
+  { id: 'chat',      name: '대화',   icon: 'chat',   hint: '에이전트들과 실시간 협업' },
+  { id: 'workroom',  name: '산출물', icon: 'stack',  hint: '완성된 결과물 보관함' },
+  { id: 'agents',    name: '팀 현황', icon: 'chart', hint: '모델·상태·토큰·비용' },
+  { id: 'memo',      name: '브리프', icon: 'pin',    hint: '모든 에이전트가 참고하는 공유 메모' },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -447,7 +447,21 @@ export const DEFAULT_SETTINGS = {
   temperature: 0.8,
   speed: 1,
   theme: 'dark',
+  reviewLoop: true,        // 지휘실: 검수 후 수정 라운드
+  keyStorage: 'local',     // 'local' = 이 브라우저에 보관 · 'session' = 이 탭에서만(닫으면 삭제)
+  models: {},              // 연결 테스트로 받은 프로바이더별 사용 가능 모델 ID
 };
+
+/** 첨부 파일 제한 */
+export const ATTACH_LIMITS = { files: 3, perFile: 40000, total: 80000, exts: ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'html', 'xml', 'yaml', 'yml', 'log'] };
+
+/** 데모 재생 속도 */
+export const DEMO_SPEEDS = [
+  { value: 0.6, label: '느리게' },
+  { value: 1, label: '보통' },
+  { value: 1.8, label: '빠르게' },
+  { value: 3, label: '아주 빠르게' },
+];
 
 export const DEFAULT_MEMO = {
   brief: '',
@@ -487,7 +501,8 @@ export const FINAL_SYSTEM = `너는 멀티에이전트 팀의 대장(LEAD)이다
 ### 다음 액션
 1. 바로 할 일 2~3개.
 
-규칙: 한국어, 마크다운, 12~25줄. 팀원 발언을 그대로 붙이지 말고 편집·압축한다. 근거 없는 수치는 뺀다.`;
+규칙: 한국어, 마크다운, 12~25줄. 팀원 발언을 그대로 붙이지 말고 편집·압축한다. 근거 없는 수치는 뺀다.
+팀원끼리 충돌한 부분은 네가 판정해 하나로 정한다. 검수 의견(수정 요청)이 있으면 반영된 상태로 쓴다.`;
 
 /** 대장이 계획을 포기했을 때 쓰는 기본 순서(팀에 있는 것만 사용) */
 export const FALLBACK_PLAN = ['gemini', 'luna', 'muse', 'keyring', 'buoy'];
