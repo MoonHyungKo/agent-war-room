@@ -34,7 +34,8 @@ ES Module을 쓰기 때문에 **`index.html`을 더블클릭해서 `file://`로 
 
 ### 방법 B — ZIP을 받아 로컬 서버로 띄우기 (파일 수정 없이 확인)
 
-1. `agent-war-room.zip`을 받아 압축을 풉니다(예: `C:\Users\내이름\agent-war-room`).
+1. `agent-war-room.zip`(채팅으로 받은 파일)을 압축 해제합니다(예: `C:\Users\내이름\agent-war-room`).
+   저장소에서 직접 받으려면 <https://github.com/MoonHyungKo/agent-war-room> → 초록 **Code** 버튼 → **Download ZIP**.
 2. 그 폴더에서 **Shift + 마우스 오른쪽 클릭 → "터미널에서 열기"**(또는 "PowerShell 창 여기서 열기").
 3. 아래 중 하나를 실행합니다.
 
@@ -115,7 +116,7 @@ agent-war-room/
 ```
 
 > `tests/`(Playwright 검증 스크립트)와 `screenshots/`는 개발용이라 이 저장소에는 넣지 않았습니다.
-> 원본은 로컬 `work/agent-war-room/` 폴더에 그대로 있습니다.
+> 앱 실행에는 필요 없는 파일입니다.
 
 **책임 경계**
 
