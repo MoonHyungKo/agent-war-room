@@ -247,6 +247,7 @@ cd agent-war-room
 python3 -m http.server 8811 &
 PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify.py            # 데모·UI 전반
 PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_providers.py  # 3사 실연동(모의)
+PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 tests/verify_pages.py      # 배포본(Pages) 확인
 ```
 
 - `tests/verify.py` — 데모 파이프라인 완주, 모델명 표시, 카드에서 모델 전환·`localStorage` 유지,
