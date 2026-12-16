@@ -2,7 +2,16 @@
   "name": "agent-war-room",
   "version": "5.0.0",
   "private": true,
-  "description": "AI 에이전트 팀이 계획·분담·검수·수정·종합까지 해내는 멀티에이전트 작업실 (정적 웹앱, BYOK)",
+  "description": "Multi-agent AI war room messenger web app supporting OpenAI, Anthropic, and Google models with customizable roles, BYOK/proxy mode, and PWA support.",
+  "license": "MIT",
+  "homepage": "https://moonhyungko.github.io/agent-war-room/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MoonHyungKo/agent-war-room.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MoonHyungKo/agent-war-room/issues"
+  },
   "type": "module",
   "scripts": {
     "serve": "python3 -m http.server 8080",
