@@ -5,6 +5,10 @@
 [![CI](https://github.com/MoonHyungKo/agent-war-room/actions/workflows/ci.yml/badge.svg)](https://github.com/MoonHyungKo/agent-war-room/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+> **🚀 Now available as an AI Agent Skill on Agensi!**
+> Want to run the 8-seat War Room planning, critique, and decision-log protocol directly inside your own AI agent (via MCP or `SKILL.md`) without managing API keys?
+> 👉 **[Get Agent War Room on Agensi ($9.99)](https://www.agensi.io/skills/agent-war-room-for-plan-reviews-and-decision-logs)**
+
 **Live Demo:** <https://moonhyungko.github.io/agent-war-room/>
 
 No build step, no backend, no runtime dependencies. The app is plain HTML, CSS and native ES modules, and it runs entirely in the browser. **Demo mode is on by default**, so the whole collaboration flow can be tried without an API key. Connect your own OpenAI, Anthropic (Claude) and/or Google (Gemini) key — or an optional self-hosted proxy — to go live.
