@@ -5,9 +5,11 @@
 [![CI](https://github.com/MoonHyungKo/agent-war-room/actions/workflows/ci.yml/badge.svg)](https://github.com/MoonHyungKo/agent-war-room/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> **🚀 Now available as an AI Agent Skill on Agensi!**
-> Want to run the 8-seat War Room planning, critique, and decision-log protocol directly inside your own AI agent (via MCP or `SKILL.md`) without managing API keys?
-> 👉 **[Get Agent War Room on Agensi ($9.99)](https://www.agensi.io/skills/agent-war-room-for-plan-reviews-and-decision-logs)**
+> **[Agent War Room for your own AI agent](https://www.agensi.io/skills/agent-war-room-for-plan-reviews-and-decision-logs)** · $9.99 once on Agensi
+>
+> Try this decision with the free demo or your own agent. Twelve guests are coming, the workshop seats eight and the demo seats twenty. You have one host and one session. Which format would you choose, and what would make you switch?
+>
+> The paid skill turns that review into a decision log. In this example, choose the demo and reconsider the workshop if attendance drops to eight or fewer and hands-on practice becomes the priority. A single agent can run the review.
 
 **Live Demo:** <https://moonhyungko.github.io/agent-war-room/>
 
