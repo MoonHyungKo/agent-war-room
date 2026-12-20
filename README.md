@@ -7,7 +7,7 @@
 
 > **[Agent War Room for your own AI agent](https://www.agensi.io/skills/agent-war-room-for-plan-reviews-and-decision-logs)** · $9.99 once on Agensi
 >
-> Try this decision with the free demo or your own agent. Twelve guests are coming, the workshop seats eight and the demo seats twenty. You have one host and one session. Which format would you choose, and what would make you switch?
+> A question to try with your own agent. Twelve guests are coming, the workshop seats eight and the demo seats twenty. You have one host and one session. Which format would you choose, and what would make you switch?
 >
 > The paid skill turns that review into a decision log. In this example, choose the demo and reconsider the workshop if attendance drops to eight or fewer and hands-on practice becomes the priority. A single agent can run the review.
 
